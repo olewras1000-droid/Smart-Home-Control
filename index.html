@@ -10,13 +10,15 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
     <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    fontFamily: { sans: ['Prompt', 'Inter', 'sans-serif'] }
+        if (window.tailwind) {
+            tailwind.config = {
+                darkMode: 'class',
+                theme: {
+                    extend: {
+                        fontFamily: { sans: ['Prompt', 'Inter', 'sans-serif'] }
+                    }
                 }
-            }
+            };
         }
     </script>
     <style>
@@ -301,6 +303,24 @@
         const CFG_KEY = 'smarthome_cfg_v1';
         const DEFAULT_MODEL = 'gemini-2.5-flash';
 
+        function safeGet(storage, key) {
+            try { return storage.getItem(key); } catch { return null; }
+        }
+        function safeSet(storage, key, val) {
+            try { storage.setItem(key, val); } catch {}
+        }
+        function safeRemove(storage, key) {
+            try { storage.removeItem(key); } catch {}
+        }
+        function safeJsonParse(raw, fallback) {
+            try { return raw ? JSON.parse(raw) : fallback; } catch { return fallback; }
+        }
+        function refreshIcons() {
+            if (window.lucide && typeof window.lucide.createIcons === 'function') {
+                window.lucide.createIcons();
+            }
+        }
+
         const VOICE_TONES = [
             { id: 'normal', label: 'โทนปกติ (ไทย)', pitch: 1.0, rate: 1.0 },
             { id: 'soft',   label: 'โทนเสียงใส/สูง (ไทย)', pitch: 1.25, rate: 0.98 },
@@ -318,8 +338,8 @@
 
         let state = {
             room: 'all',
-            devices: JSON.parse(localStorage.getItem(DEV_KEY) || 'null') || DEFAULT_DEVICES,
-            cfg: JSON.parse(localStorage.getItem(CFG_KEY) || '{}'),
+            devices: safeJsonParse(safeGet(localStorage, DEV_KEY), null) || DEFAULT_DEVICES,
+            cfg: safeJsonParse(safeGet(localStorage, CFG_KEY), {}),
             logs: [],
             tts: true,
             history: [],
@@ -354,24 +374,24 @@
         }
 
         function saveDevices() {
-            localStorage.setItem(DEV_KEY, JSON.stringify(state.devices));
+            safeSet(localStorage, DEV_KEY, JSON.stringify(state.devices));
             renderDevices();
             renderStats();
         }
 
         function isAuthed() {
-            return sessionStorage.getItem(AUTH_KEY) === '1' || localStorage.getItem(AUTH_KEY) === '1';
+            return safeGet(sessionStorage, AUTH_KEY) === '1' || safeGet(localStorage, AUTH_KEY) === '1';
         }
 
         function handleLogin(e) {
             e.preventDefault();
             const u = document.getElementById('login-user').value.trim();
-            const p = document.getElementById('login-pass').value;
+            const p = document.getElementById('login-pass').value.trim();
             const err = document.getElementById('login-error');
             if (u === AUTH_USER && p === AUTH_PASS) {
                 err.classList.add('hidden');
-                if (document.getElementById('login-remember').checked) localStorage.setItem(AUTH_KEY, '1');
-                else sessionStorage.setItem(AUTH_KEY, '1');
+                if (document.getElementById('login-remember').checked) safeSet(localStorage, AUTH_KEY, '1');
+                else safeSet(sessionStorage, AUTH_KEY, '1');
                 bootApp(true);
             } else {
                 err.classList.remove('hidden');
@@ -380,8 +400,8 @@
 
         function logout() {
             stopAutoMic();
-            sessionStorage.removeItem(AUTH_KEY);
-            localStorage.removeItem(AUTH_KEY);
+            safeRemove(sessionStorage, AUTH_KEY);
+            safeRemove(localStorage, AUTH_KEY);
             document.getElementById('app-shell').classList.add('hidden');
             document.getElementById('login-screen').classList.remove('hidden');
         }
@@ -401,7 +421,7 @@
             if (!document.getElementById('ai-messages').children.length) {
                 addAIMsg('assistant', 'สวัสดีครับ ถามได้ทุกเรื่องหรือสั่งเปิด/ปิดไฟ แอร์ และกล้องได้เลยครับ (ต้องกรอก Gemini API Key ในหน้าตั้งค่า)', false);
             }
-            lucide.createIcons();
+            refreshIcons();
             if (autoStartMic) startAutoMic();
         }
 
@@ -451,7 +471,7 @@
                     ${d.type === 'camera' ? `<button onclick="openCam('${d.id}')" class="w-full py-2 rounded-xl bg-slate-950 text-emerald-400 text-xs font-mono border border-slate-700 hover:border-emerald-500">ดูกล้องสดในเว็บ</button>` : ''}
                 </div>
             `).join('');
-            lucide.createIcons();
+            refreshIcons();
         }
 
         function toggleDevice(id, forceState = null) {
@@ -575,7 +595,7 @@
                 vadThreshold: Math.min(0.2, Math.max(0.01, parseFloat(document.getElementById('cfg-vad').value) || 0.035)),
                 webhook: document.getElementById('cfg-webhook').value.trim()
             };
-            localStorage.setItem(CFG_KEY, JSON.stringify(state.cfg));
+            safeSet(localStorage, CFG_KEY, JSON.stringify(state.cfg));
             document.getElementById('connection-text').textContent = state.cfg.webhook ? 'เชื่อมต่อ Webhook แล้ว' : 'ระบบจำลองพร้อมใช้งาน';
             logCmd('settings', { model: state.cfg.model, vadThreshold: state.cfg.vadThreshold, hasWebhook: !!state.cfg.webhook });
             closeSettings();
@@ -619,7 +639,7 @@
             const sel = document.getElementById('tone-select');
             if (sel && !sel.options.length) {
                 sel.innerHTML = VOICE_TONES
-                    .map(t => `<option value="${t.id}">${t.label}</option>`) .join(''); } if (sel) { sel.value = VOICE_TONES.some(t => t.id === state.cfg.toneId) ? state.cfg.toneId : 'normal'; }  if (!('speechSynthesis' in window)) return; const all = window.speechSynthesis.getVoices(); thaiVoice = all.find(v => v.lang.toLowerCase().startsWith('th')) \vert{}\vert{} null; }  function changeTone(toneId, testSpeak = true) { state.cfg.toneId = toneId; localStorage.setItem(CFG_KEY, JSON.stringify(state.cfg)); if (testSpeak && state.tts) { const tone = VOICE_TONES.find(t => t.id === toneId) \vert{}\vert{} VOICE_TONES[0]; speak(`สวัสดีครับ เปลี่ยนเป็น${tone.label}แล้ว`);
+                    .map(t => `<option value="${t.id}">${t.label}</option>`) .join(''); } if (sel) { sel.value = VOICE_TONES.some(t => t.id === state.cfg.toneId) ? state.cfg.toneId : 'normal'; }  if (!('speechSynthesis' in window)) return; const all = window.speechSynthesis.getVoices(); thaiVoice = all.find(v => v.lang.toLowerCase().startsWith('th')) \vert{}\vert{} null; }  function changeTone(toneId, testSpeak = true) { state.cfg.toneId = toneId; safeSet(localStorage, CFG_KEY, JSON.stringify(state.cfg)); if (testSpeak && state.tts) { const tone = VOICE_TONES.find(t => t.id === toneId) \vert{}\vert{} VOICE_TONES[0]; speak(`สวัสดีครับ เปลี่ยนเป็น${tone.label}แล้ว`);
             }
         }
 
@@ -809,6 +829,9 @@ ${devSummary}
         async function startAutoMic() {
             if (state.autoMic) return;
             try {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error('เบราว์เซอร์นี้ไม่รองรับไมโครโฟน หรือไม่ได้เปิดผ่าน HTTPS/localhost');
+                }
                 mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
                 audioCtx = new (window.AudioContext || window.webkitAudioContext)();
                 const source = audioCtx.createMediaStreamSource(mediaStream);
@@ -925,7 +948,7 @@ ${devSummary}
         updateClock();
         setInterval(updateClock, 1000);
         if (isAuthed()) bootApp(false);
-        else lucide.createIcons();
+        else refreshIcons();
     </script>
 </body>
 </html>
