@@ -248,12 +248,12 @@
 
     <!-- AI DRAWER -->
     <aside id="ai-drawer" class="fixed inset-y-0 right-0 z-50 w-full sm:w-96 bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl translate-x-full transition-transform flex flex-col">
-        <div class="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-            <div>
+        <div class="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+            <div class="min-w-0">
                 <div class="font-bold text-sm flex items-center gap-2"><i data-lucide="sparkles" class="w-4 h-4 text-indigo-500"></i> SmartHome AI</div>
-                <div id="mic-status-text" class="text-[11px] text-slate-500">ไมค์ปิดอยู่</div>
+                <div id="mic-status-text" class="text-[11px] text-slate-500 truncate">ไมค์ปิดอยู่</div>
             </div>
-            <div class="flex items-center gap-1">
+            <div class="flex items-center gap-1 shrink-0">
                 <button id="always-mic-btn" onclick="toggleAlwaysOnMic()" class="px-2 py-1 rounded-lg text-xs bg-slate-100 dark:bg-slate-800">ไมค์ตลอด: ปิด</button>
                 <button id="tts-btn" onclick="toggleTTS()" class="px-2 py-1 rounded-lg text-xs bg-indigo-500/15 text-indigo-500">เสียง: เปิด</button>
                 <button onclick="clearAI()" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800" title="ล้างแชท"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
@@ -310,10 +310,10 @@
 
         function logCmd(action, payload) {
             state.logs.unshift(`[${new Date().toLocaleTimeString('th-TH')}] ${action}: ${JSON.stringify(payload)}`);
-            state.logs = state.logs.slice(0, 80);
+            state.logs = state.logs.slice(0, 100);
             const el = document.getElementById('logs-content');
             if (el) el.textContent = state.logs.join('\n');
-            if (state.cfg.webhook) {
+            if (state.cfg.webhook && !action.startsWith('mic_')) {
                 fetch(state.cfg.webhook, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -367,7 +367,7 @@
             renderDevices();
             renderStats();
             if (!document.getElementById('ai-messages').children.length) {
-                addAIMsg('assistant', 'สวัสดีครับ สั่งเปิด/ปิดไฟ ปรับแอร์ เปิดกล้อง CCTV หรือเปิด "ไมค์ตลอด" แล้วพูดได้เลยครับ', false);
+                addAIMsg('assistant', 'สวัสดีครับ สั่งเปิด/ปิดไฟ ปรับแอร์ เปิดกล้อง CCTV หรือกดปุ่ม "ไมค์ตลอด" แล้วพูดได้เลยครับ', false);
             }
             lucide.createIcons();
         }
@@ -425,7 +425,7 @@
             const d = state.devices.find(x => x.id === id);
             if (!d) return null;
             d.on = typeof forceState === 'boolean' ? forceState : !d.on;
-            logCmd('toggle', { id, on: d.on });
+            logCmd('toggle', { id, name: d.name, on: d.on });
             saveDevices();
             return d;
         }
@@ -557,7 +557,7 @@
             pauseRecognizerForTTS();
             u.onend = u.onerror = () => {
                 state.speaking = false;
-                scheduleRecognizerRestart(400);
+                scheduleRecognizerRestart(450);
             };
             window.speechSynthesis.speak(u);
         }
@@ -575,9 +575,12 @@
         }
 
         function findDeviceByQuery(query = '') {
-            const q = String(query).toLowerCase().trim();
+            const q = String(query).toLowerCase().replace(/\s+/g, '').trim();
             if (!q) return null;
-            return state.devices.find(d => d.name.toLowerCase().includes(q) || d.type.toLowerCase().includes(q)) || null;
+            return state.devices.find(d => {
+                const name = d.name.toLowerCase().replace(/\s+/g, '');
+                return name.includes(q) || q.includes(name) || d.type.toLowerCase() === q;
+            }) || null;
         }
 
         function executeAICommands(actions = []) {
@@ -590,7 +593,7 @@
                         if (typeof act.on === 'boolean') target.on = act.on;
                         if (typeof act.brightness === 'number') target.brightness = Math.max(0, Math.min(100, act.brightness));
                         if (typeof act.temp === 'number') target.temp = Math.max(16, Math.min(30, act.temp));
-                        logCmd('ai_set_device', { id: target.id, on: target.on, brightness: target.brightness, temp: target.temp });
+                        logCmd('ai_set_device', { id: target.id, name: target.name, on: target.on, brightness: target.brightness, temp: target.temp });
                         saveDevices();
                         results.push(`${target.name}: ${target.on ? 'เปิด' : 'ปิด'}`);
                     }
@@ -637,25 +640,93 @@
         }
 
         function tryLocalQuickCommand(text) {
-            const t = text.toLowerCase();
-            if (t.includes('ปิดกล้อง')) {
+            const t = text.toLowerCase().trim();
+            const isOff = /ปิด|ดับ/.test(t);
+            const isOn = /เปิด/.test(t);
+
+            if (isOff && /กล้อง|cctv/.test(t)) {
                 closeCamModal();
                 return 'ปิดหน้าต่างกล้องให้แล้วครับ';
             }
-            if (t.includes('เปิดกล้อง') || t.includes('ดูกล้อง') || t.includes('cctv')) {
-                const cam = findDeviceByQuery(t.replace(/เปิด|ดู|กล้อง|cctv|สด/gi, '')) || state.devices.find(d => d.type === 'camera');
+            if ((isOn || /ดู/.test(t)) && /กล้อง|cctv/.test(t)) {
+                const cam = findDeviceByQuery(t.replace(/เปิด|ดู|กล้อง|cctv|สด|ให้หน่อย|ครับ|ค่ะ/gi, '')) || state.devices.find(d => d.type === 'camera');
                 if (cam) {
                     openCam(cam.id);
                     return `เปิดกล้อง ${cam.name} ให้แล้วครับ`;
                 }
             }
-            if (t.includes('ปิดไฟทั้งหมด') || t.includes('ปิดไฟทุกดวง')) {
-                executeAICommands([{ type: 'set_all_by_type', deviceType: 'light', on: false }]);
-                return 'ปิดไฟทั้งหมดให้แล้วครับ';
+
+            if (isOff && /ทั้งหมด|ทุกอย่าง|ทุกดวง|ทุกตัว/.test(t) && !/ไฟ|แอร์|ทีวี/.test(t)) {
+                state.devices.forEach(d => { d.on = false; });
+                logCmd('quick_all_off', { text });
+                saveDevices();
+                return 'ปิดอุปกรณ์ทั้งหมดให้แล้วครับ';
             }
-            if (t.includes('เปิดไฟทั้งหมด') || t.includes('เปิดไฟทุกดวง')) {
-                executeAICommands([{ type: 'set_all_by_type', deviceType: 'light', on: true }]);
-                return 'เปิดไฟทั้งหมดให้แล้วครับ';
+            if (isOn && /ทั้งหมด|ทุกอย่าง|ทุกดวง|ทุกตัว/.test(t) && !/ไฟ|แอร์|ทีวี/.test(t)) {
+                state.devices.forEach(d => { d.on = true; });
+                logCmd('quick_all_on', { text });
+                saveDevices();
+                return 'เปิดอุปกรณ์ทั้งหมดให้แล้วครับ';
+            }
+
+            if (isOff && /ไฟ/.test(t)) {
+                const lights = state.devices.filter(d => d.type === 'light');
+                if (!lights.length) return 'ยังไม่มีหลอดไฟในระบบครับ';
+                lights.forEach(d => { d.on = false; });
+                logCmd('quick_lights_off', { count: lights.length });
+                saveDevices();
+                return 'ปิดไฟให้แล้วครับ';
+            }
+            if (isOn && /ไฟ/.test(t)) {
+                const lights = state.devices.filter(d => d.type === 'light');
+                if (!lights.length) return 'ยังไม่มีหลอดไฟในระบบครับ';
+                lights.forEach(d => { d.on = true; });
+                logCmd('quick_lights_on', { count: lights.length });
+                saveDevices();
+                return 'เปิดไฟให้แล้วครับ';
+            }
+
+            if (isOff && /แอร์/.test(t)) {
+                const acs = state.devices.filter(d => d.type === 'ac');
+                if (!acs.length) return 'ยังไม่มีแอร์ในระบบครับ';
+                acs.forEach(d => { d.on = false; });
+                logCmd('quick_ac_off', { count: acs.length });
+                saveDevices();
+                return 'ปิดแอร์ให้แล้วครับ';
+            }
+            if (isOn && /แอร์/.test(t)) {
+                const acs = state.devices.filter(d => d.type === 'ac');
+                if (!acs.length) return 'ยังไม่มีแอร์ในระบบครับ';
+                acs.forEach(d => { d.on = true; });
+                logCmd('quick_ac_on', { count: acs.length });
+                saveDevices();
+                return 'เปิดแอร์ให้แล้วครับ';
+            }
+
+            if (isOff && /ทีวี|tv/.test(t)) {
+                const tvs = state.devices.filter(d => d.type === 'tv');
+                if (!tvs.length) return 'ยังไม่มีทีวีในระบบครับ';
+                tvs.forEach(d => { d.on = false; });
+                logCmd('quick_tv_off', { count: tvs.length });
+                saveDevices();
+                return 'ปิดทีวีให้แล้วครับ';
+            }
+            if (isOn && /ทีวี|tv/.test(t)) {
+                const tvs = state.devices.filter(d => d.type === 'tv');
+                if (!tvs.length) return 'ยังไม่มีทีวีในระบบครับ';
+                tvs.forEach(d => { d.on = true; });
+                logCmd('quick_tv_on', { count: tvs.length });
+                saveDevices();
+                return 'เปิดทีวีให้แล้วครับ';
+            }
+
+            if (isOff || isOn) {
+                const cleaned = t.replace(/เปิด|ปิด|ดับ|ให้หน่อย|ที|ครับ|ค่ะ|นะ/gi, '').trim();
+                const target = findDeviceByQuery(cleaned);
+                if (target) {
+                    toggleDevice(target.id, isOn && !isOff);
+                    return `${target.on ? 'เปิด' : 'ปิด'} ${target.name} ให้แล้วครับ`;
+                }
             }
             return null;
         }
@@ -767,7 +838,10 @@ actions ที่รองรับ:
             if (!state.alwaysMic || state.speaking) return;
             restartTimer = setTimeout(() => {
                 if (!state.alwaysMic || state.speaking) return;
-                try { recognizer.start(); } catch {}
+                try {
+                    recognizer.start();
+                    updateMicUI('กำลังฟังต่อเนื่อง...', true);
+                } catch {}
             }, delay);
         }
 
@@ -793,12 +867,19 @@ actions ที่รองรับ:
                 recognizer.onresult = (ev) => {
                     if (state.speaking || state.busy) return;
                     const transcript = ev.results?.[ev.results.length - 1]?.[0]?.transcript?.trim();
-                    if (transcript) processUserText(transcript);
+                    if (transcript) {
+                        logCmd('mic_heard', { transcript });
+                        updateMicUI(`ได้ยิน: ${transcript}`, true);
+                        processUserText(transcript);
+                    }
                 };
                 recognizer.onerror = (ev) => {
-                    if (ev.error === 'not-allowed') {
+                    logCmd('mic_error', { error: ev.error });
+                    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
                         stopAlwaysOnMic();
-                        addAIMsg('assistant', 'ไม่ได้รับอนุญาตให้ใช้ไมโครโฟนครับ', false);
+                        addAIMsg('assistant', 'ไม่ได้รับอนุญาตให้ใช้ไมโครโฟนครับ (เช็กไอคอนแม่กุญแจข้าง URL)', false);
+                    } else if (ev.error === 'audio-capture') {
+                        updateMicUI('ไม่พบไมโครโฟนที่ใช้งานได้', true);
                     }
                 };
                 recognizer.onend = () => {
