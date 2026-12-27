@@ -270,10 +270,10 @@
             </div>
         </div>
         <div class="px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
-            <button type="button" onclick="cycleVoice()" class="px-2.5 py-1 rounded-lg text-xs bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/25 shrink-0 font-medium">
-                สลับเสียง
+            <button type="button" onclick="cycleTone()" class="px-2.5 py-1 rounded-lg text-xs bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/25 shrink-0 font-medium">
+                สลับโทนเสียง
             </button>
-            <select id="voice-select" onchange="changeVoice(this.value)" class="flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs truncate"></select>
+            <select id="tone-select" onchange="changeTone(this.value)" class="flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs truncate"></select>
         </div>
         <div id="ai-messages" class="flex-1 overflow-y-auto p-4 space-y-3 text-sm"></div>
         <form onsubmit="sendAI(event)" class="p-3 border-t border-slate-200 dark:border-slate-800 flex gap-2">
@@ -301,6 +301,14 @@
         const CFG_KEY = 'smarthome_cfg_v1';
         const DEFAULT_MODEL = 'gemini-2.5-flash';
 
+        const VOICE_TONES = [
+            { id: 'normal', label: 'โทนปกติ (ไทย)', pitch: 1.0, rate: 1.0 },
+            { id: 'soft',   label: 'โทนเสียงใส/สูง (ไทย)', pitch: 1.25, rate: 0.98 },
+            { id: 'deep',   label: 'โทนเสียงทุ้ม/ต่ำ (ไทย)', pitch: 0.78, rate: 0.96 },
+            { id: 'bright', label: 'โทนร่าเริง/เร็ว (ไทย)', pitch: 1.15, rate: 1.16 },
+            { id: 'calm',   label: 'โทนช้า/ชัดเจน (ไทย)', pitch: 0.95, rate: 0.85 }
+        ];
+
         const DEFAULT_DEVICES = [
             { id: 'd1', room: 'living', name: 'ไฟเพดานห้องนั่งเล่น', type: 'light', on: true, brightness: 80, kw: 0.06 },
             { id: 'd2', room: 'living', name: 'แอร์ห้องนั่งเล่น', type: 'ac', on: true, temp: 25, kw: 1.1 },
@@ -320,7 +328,7 @@
             busy: false
         };
 
-        let availableVoices = [];
+        let thaiVoice = null;
         let mediaStream = null;
         let audioCtx = null;
         let analyser = null;
@@ -608,52 +616,20 @@
         }
 
         function loadVoices() {
-            if (!('speechSynthesis' in window)) return;
-            const all = window.speechSynthesis.getVoices();
-            if (!all.length) return;
-
-            availableVoices = [
-                ...all.filter(v => v.lang.toLowerCase().startsWith('th')),
-                ...all.filter(v => !v.lang.toLowerCase().startsWith('th'))
-            ];
-
-            const sel = document.getElementById('voice-select');
-            if (!sel) return;
-            sel.innerHTML = availableVoices
-                .map(v => `<option value="${escapeHtml(v.voiceURI)}">${escapeHtml(v.name)} (${v.lang})</option>`)
-                .join('');
-
-            const saved = state.cfg.voiceURI;
-            if (saved && availableVoices.some(v => v.voiceURI === saved)) {
-                sel.value = saved;
-            } else if (availableVoices.length) {
-                sel.value = availableVoices[0].voiceURI;
+            const sel = document.getElementById('tone-select');
+            if (sel && !sel.options.length) {
+                sel.innerHTML = VOICE_TONES
+                    .map(t => `<option value="${t.id}">${t.label}</option>`) .join(''); } if (sel) { sel.value = VOICE_TONES.some(t => t.id === state.cfg.toneId) ? state.cfg.toneId : 'normal'; }  if (!('speechSynthesis' in window)) return; const all = window.speechSynthesis.getVoices(); thaiVoice = all.find(v => v.lang.toLowerCase().startsWith('th')) \vert{}\vert{} null; }  function changeTone(toneId, testSpeak = true) { state.cfg.toneId = toneId; localStorage.setItem(CFG_KEY, JSON.stringify(state.cfg)); if (testSpeak && state.tts) { const tone = VOICE_TONES.find(t => t.id === toneId) \vert{}\vert{} VOICE_TONES[0]; speak(`สวัสดีครับ เปลี่ยนเป็น${tone.label}แล้ว`);
             }
         }
 
-        function changeVoice(uri, testSpeak = true) {
-            state.cfg.voiceURI = uri;
-            localStorage.setItem(CFG_KEY, JSON.stringify(state.cfg));
-            if (testSpeak && state.tts) {
-                speak('สวัสดีครับ เปลี่ยนเป็นเสียงนี้เรียบร้อยแล้ว');
-            }
-        }
-
-        function cycleVoice() {
-            if (!availableVoices.length) {
-                loadVoices();
-                if (!availableVoices.length) {
-                    addAIMsg('assistant', 'เบราว์เซอร์นี้ยังไม่พบเสียงสำหรับอ่านออกเสียงครับ', false);
-                    return;
-                }
-            }
-            const sel = document.getElementById('voice-select');
-            const thaiVoices = availableVoices.filter(v => v.lang.toLowerCase().startsWith('th'));
-            const pool = thaiVoices.length > 1 ? thaiVoices : availableVoices;
-            const curIdx = pool.findIndex(v => v.voiceURI === sel.value);
-            const next = pool[(curIdx + 1) % pool.length];
-            sel.value = next.voiceURI;
-            changeVoice(next.voiceURI, true);
+        function cycleTone() {
+            const curId = state.cfg.toneId || 'normal';
+            const idx = VOICE_TONES.findIndex(t => t.id === curId);
+            const next = VOICE_TONES[(idx + 1) % VOICE_TONES.length];
+            const sel = document.getElementById('tone-select');
+            if (sel) sel.value = next.id;
+            changeTone(next.id, true);
         }
 
         if ('speechSynthesis' in window) {
@@ -667,16 +643,16 @@
             const cleanText = String(text).replace(/[*#`_~>]/g, '').replace(/\n+/g, ' ').trim();
             if (!cleanText) return;
 
+            const tone = VOICE_TONES.find(t => t.id === state.cfg.toneId) || VOICE_TONES[0];
             const u = new SpeechSynthesisUtterance(cleanText);
-            const chosen = availableVoices.find(v => v.voiceURI === state.cfg.voiceURI)
-                || availableVoices.find(v => v.lang.toLowerCase().startsWith('th'));
-            if (chosen) {
-                u.voice = chosen;
-                u.lang = chosen.lang;
+            if (thaiVoice) {
+                u.voice = thaiVoice;
+                u.lang = thaiVoice.lang;
             } else {
                 u.lang = 'th-TH';
             }
-            u.rate = 1.05;
+            u.pitch = tone.pitch;
+            u.rate = tone.rate;
             state.speaking = true;
             u.onend = u.onerror = () => { state.speaking = false; };
             window.speechSynthesis.speak(u);
@@ -737,7 +713,7 @@ ${devSummary}
         }
 
         async function callGemini(parts, isVoice = false) {
-            const key = state.cfg.geminiKey;
+            const key = (state.cfg.geminiKey || '').trim();
             if (!key) {
                 addAIMsg('assistant', 'กรุณากรอก Gemini API Key ในหน้า "ตั้งค่า" ก่อนใช้งาน AI ครับ');
                 return;
@@ -759,9 +735,23 @@ ${devSummary}
                         })
                     }
                 );
-                const data = await res.json();
-                if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
-                const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+
+                const rawBody = await res.text();
+                let data = null;
+                try {
+                    data = rawBody ? JSON.parse(rawBody) : null;
+                } catch {
+                    throw new Error(`เซิร์ฟเวอร์ตอบกลับไม่ใช่ JSON (HTTP ${res.status}): ${rawBody.slice(0, 120) || 'ว่างเปล่า'}`);
+                }
+
+                if (!res.ok) {
+                    throw new Error(data?.error?.message || `HTTP ${res.status}`);
+                }
+
+                const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                if (!text) {
+                    throw new Error('AI ไม่ได้ส่งข้อความตอบกลับมา (อาจติดเงื่อนไขความปลอดภัยหรือ API Key/โควตา)');
+                }
                 parseAndApplyAI(text, isVoice, userText);
             } catch (err) {
                 logCmd('ai_error', { message: err.message });
