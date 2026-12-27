@@ -323,6 +323,14 @@
             try { return raw ? JSON.parse(raw) : fallback; }
             catch { return fallback; }
         }
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
         function refreshIcons() {
             if (window.lucide && typeof window.lucide.createIcons === 'function') {
                 window.lucide.createIcons();
@@ -350,6 +358,7 @@
             cfg: safeJsonParse(safeGet('local', CFG_KEY), {}),
             logs: [],
             tts: true,
+            tone: 'normal',
             history: [],
             autoMic: false,
             speaking: false,
@@ -392,7 +401,7 @@
         }
 
         function handleLogin(e) {
-            e.preventDefault();
+            if (e && e.preventDefault) e.preventDefault();
             const u = document.getElementById('login-user').value.trim();
             const p = document.getElementById('login-pass').value.trim();
             const err = document.getElementById('login-error');
@@ -400,6 +409,10 @@
                 err.classList.add('hidden');
                 if (document.getElementById('login-remember').checked) safeSet('local', AUTH_KEY, '1');
                 else safeSet('session', AUTH_KEY, '1');
+                if (window.location.search) {
+                    window.history.replaceState({}, '', window.location.pathname);
+                }
+                logCmd('login', { user: u });
                 bootApp(true);
             } else {
                 err.classList.remove('hidden');
@@ -432,6 +445,7 @@
             appEl.style.display = 'flex';
 
             document.getElementById('connection-text').textContent = state.cfg.webhook ? 'เชื่อมต่อ Webhook แล้ว' : 'ระบบจำลองพร้อมใช้งาน';
+            initToneSelect();
             renderDevices();
             renderStats();
             loadVoices();
@@ -476,7 +490,7 @@
                     <div class="flex items-center justify-between gap-2">
                         <div>
                             <div class="font-semibold text-sm">${escapeHtml(d.name)}</div>
-                            <div class="text-xs text-slate-500">${d.room} •${d.type}</div>
+                            <div class="text-xs text-slate-500">${escapeHtml(d.room)} • ${escapeHtml(d.type)}</div>
                         </div>
                         <div class="flex items-center gap-2">
                             <button onclick="toggleDevice('${d.id}')" class="px-3 py-1.5 rounded-xl text-xs font-medium ${d.on ? 'bg-emerald-600 text-white' : 'bg-slate-200 dark:bg-slate-800'}">${d.on ? 'เปิด' : 'ปิด'}</button>
@@ -495,71 +509,82 @@
             const d = state.devices.find(x => x.id === id);
             if (!d) return null;
             d.on = typeof forceState === 'boolean' ? forceState : !d.on;
-            logCmd('toggle', { id, name: d.name, on: d.on });
+            logCmd('toggle', { id, on: d.on });
             saveDevices();
             return d;
         }
-
         function deleteDevice(id) {
             state.devices = state.devices.filter(x => x.id !== id);
-            logCmd('delete', { id });
+            logCmd('delete_device', { id });
             saveDevices();
         }
-
         function setProp(id, key, val) {
             const d = state.devices.find(x => x.id === id);
             if (!d) return;
             d[key] = val;
-            logCmd('update', { id, [key]: val });
+            logCmd('set_prop', { id, key, val });
             saveDevices();
         }
-
         function stepTemp(id, delta) {
             const d = state.devices.find(x => x.id === id);
             if (!d) return;
-            d.temp = Math.min(30, Math.max(16, (d.temp ?? 25) + delta));
+            d.temp = Math.min(32, Math.max(16, (d.temp ?? 25) + delta));
             logCmd('temp', { id, temp: d.temp });
             saveDevices();
         }
 
         function runScene(scene) {
-            if (scene === 'home') state.devices.forEach(d => { if (d.type !== 'tv') d.on = true; });
-            if (scene === 'away') state.devices.forEach(d => { d.on = d.type === 'camera'; });
-            if (scene === 'sleep') state.devices.forEach(d => { if (d.type === 'light' || d.type === 'tv') d.on = false; if (d.type === 'ac') { d.on = true; d.temp = 25; } });
-            if (scene === 'movie') state.devices.forEach(d => { if (d.type === 'tv') d.on = true; if (d.type === 'light') { d.on = true; d.brightness = 20; } });
+            if (scene === 'home') {
+                state.devices.forEach(d => { if (d.type === 'light' || d.type === 'ac') d.on = true; });
+            } else if (scene === 'away') {
+                state.devices.forEach(d => { d.on = d.type === 'camera'; });
+            } else if (scene === 'sleep') {
+                state.devices.forEach(d => {
+                    if (d.type === 'light' || d.type === 'tv') d.on = false;
+                    if (d.type === 'ac') { d.on = true; d.temp = 25; }
+                });
+            } else if (scene === 'movie') {
+                state.devices.forEach(d => {
+                    if (d.type === 'light') { d.on = true; d.brightness = 20; }
+                    if (d.type === 'tv') d.on = true;
+                });
+            }
             logCmd('scene', { scene });
             saveDevices();
         }
 
         function openAddDevice() {
-            document.getElementById('add-room').value = state.room === 'all' ? 'living' : state.room;
-            document.getElementById('add-modal').classList.replace('hidden', 'flex');
+            const el = document.getElementById('add-modal');
+            el.classList.remove('hidden'); el.classList.add('flex');
         }
-        function closeAddDevice() { document.getElementById('add-modal').classList.replace('flex', 'hidden'); }
+        function closeAddDevice() {
+            const el = document.getElementById('add-modal');
+            el.classList.add('hidden'); el.classList.remove('flex');
+        }
         function toggleCamInput() {
-            const isCam = document.getElementById('add-type').value === 'camera';
-            document.getElementById('add-cam-url').classList.toggle('hidden', !isCam);
+            const t = document.getElementById('add-type').value;
+            document.getElementById('add-cam-url').classList.toggle('hidden', t !== 'camera');
         }
-
         function addDevice(e) {
             e.preventDefault();
             const type = document.getElementById('add-type').value;
-            const room = document.getElementById('add-room').value;
-            const name = document.getElementById('add-name').value.trim();
-            if (!name) return;
-
-            const kwMap = { light: 0.06, tv: 0.15, camera: 0.02, ac: 1.1, switch: 0.1 };
-            const dev = { id: 'd' + Date.now(), room, name, type, on: false, kw: kwMap[type] ?? 0.1 };
-            if (type === 'light') dev.brightness = 80;
-            if (type === 'ac') dev.temp = 25;
-            if (type === 'tv') dev.volume = 25;
-            if (type === 'camera') dev.streamUrl = document.getElementById('add-cam-url').value.trim();
-
+            const dev = {
+                id: 'd_' + Date.now(),
+                room: document.getElementById('add-room').value,
+                name: document.getElementById('add-name').value.trim(),
+                type,
+                on: type === 'camera',
+                brightness: 80,
+                temp: 25,
+                volume: 25,
+                streamUrl: document.getElementById('add-cam-url').value.trim(),
+                kw: type === 'ac' ? 1.1 : type === 'tv' ? 0.15 : 0.06
+            };
             state.devices.push(dev);
-            logCmd('add', dev);
+            logCmd('add_device', dev);
             saveDevices();
-            document.getElementById('add-name').value = '';
-            document.getElementById('add-cam-url').value = '';
+            e.target.reset();
+            toggleCamInput();
             closeAddDevice();
         }
 
@@ -568,126 +593,87 @@
             if (!d) return;
             document.getElementById('cam-modal-title').textContent = `กล้องสด: ${d.name}`;
             const body = document.getElementById('cam-modal-body');
-
             if (d.streamUrl) {
-                const url = d.streamUrl;
-                if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(url)) {
-                    body.innerHTML = `<video src="${escapeHtml(url)}" controls autoplay muted playsinline class="w-full h-full object-contain"></video>`;
-                } else if (/mjpeg|mjpg|\.jpg|\.jpeg|\.png/i.test(url)) {
-                    body.innerHTML = `<img src="${escapeHtml(url)}" alt="${escapeHtml(d.name)}" class="w-full h-full object-contain">`;
-                } else {
-                    body.innerHTML = `<iframe src="${escapeHtml(url)}" class="w-full h-full border-0" allow="autoplay; fullscreen"></iframe>`;
-                }
+                body.innerHTML = `<iframe src="${escapeHtml(d.streamUrl)}" class="w-full h-full border-0" allowfullscreen></iframe>`;
             } else {
-                body.innerHTML = `
-                    <div class="w-full h-full flex flex-col items-center justify-center text-slate-400 relative bg-slate-950">
-                        <div class="cctv-scanline absolute inset-0 pointer-events-none"></div>
-                        <div class="text-xs font-mono text-emerald-400 mb-2">● REC • SIMULATED FEED</div>
-                        <div class="text-sm font-medium">${escapeHtml(d.name)}</div>
-                        <div class="text-xs text-slate-500 mt-1">ยังไม่ได้ตั้งค่า Stream URL</div>
-                    </div>`;
+                body.innerHTML = `<div class="text-emerald-400 font-mono text-xs text-center space-y-2"><div class="cctv-scanline absolute inset-0 pointer-events-none"></div><div>LIVE SIMULATION • ${escapeHtml(d.name)}</div><div class="text-slate-400">ยังไม่ได้ระบุ Stream URL ในการเพิ่มอุปกรณ์</div></div>`;
             }
-            document.getElementById('cam-modal').classList.replace('hidden', 'flex');
+            const el = document.getElementById('cam-modal');
+            el.classList.remove('hidden'); el.classList.add('flex');
         }
-
         function closeCamModal() {
             document.getElementById('cam-modal-body').innerHTML = '';
-            document.getElementById('cam-modal').classList.replace('flex', 'hidden');
+            const el = document.getElementById('cam-modal');
+            el.classList.add('hidden'); el.classList.remove('flex');
         }
 
         function openSettings() {
             document.getElementById('cfg-gemini').value = state.cfg.geminiKey || '';
             document.getElementById('cfg-model').value = state.cfg.model || DEFAULT_MODEL;
-            document.getElementById('cfg-vad').value = state.cfg.vadThreshold ?? 0.035;
+            document.getElementById('cfg-vad').value = state.cfg.vadThreshold || 0.035;
             document.getElementById('cfg-webhook').value = state.cfg.webhook || '';
-            document.getElementById('settings-modal').classList.replace('hidden', 'flex');
+            const el = document.getElementById('settings-modal');
+            el.classList.remove('hidden'); el.classList.add('flex');
         }
-        function closeSettings() { document.getElementById('settings-modal').classList.replace('flex', 'hidden'); }
-
+        function closeSettings() {
+            const el = document.getElementById('settings-modal');
+            el.classList.add('hidden'); el.classList.remove('flex');
+        }
         function saveSettings() {
             state.cfg = {
-                ...state.cfg,
                 geminiKey: document.getElementById('cfg-gemini').value.trim(),
                 model: document.getElementById('cfg-model').value || DEFAULT_MODEL,
-                vadThreshold: Math.min(0.2, Math.max(0.01, parseFloat(document.getElementById('cfg-vad').value) || 0.035)),
+                vadThreshold: Number(document.getElementById('cfg-vad').value) || 0.035,
                 webhook: document.getElementById('cfg-webhook').value.trim()
             };
             safeSet('local', CFG_KEY, JSON.stringify(state.cfg));
             document.getElementById('connection-text').textContent = state.cfg.webhook ? 'เชื่อมต่อ Webhook แล้ว' : 'ระบบจำลองพร้อมใช้งาน';
-            logCmd('settings', { model: state.cfg.model, vadThreshold: state.cfg.vadThreshold, hasWebhook: !!state.cfg.webhook });
             closeSettings();
-        }
-
-        function toggleLogs(open) {
-            const modal = document.getElementById('logs-modal');
-            modal.classList.toggle('hidden', !open);
-            modal.classList.toggle('flex', open);
         }
 
         function toggleAI(open) {
             document.getElementById('ai-drawer').classList.toggle('translate-x-full', !open);
         }
-
-        function toggleTTS() {
-            state.tts = !state.tts;
-            document.getElementById('tts-btn').textContent = `เสียง: ${state.tts ? 'เปิด' : 'ปิด'}`;
-            if (!state.tts && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+        function toggleLogs(open) {
+            const el = document.getElementById('logs-modal');
+            el.classList.toggle('hidden', !open); el.classList.toggle('flex', open);
         }
-
         function clearAI() {
             state.history = [];
             document.getElementById('ai-messages').innerHTML = '';
         }
-
-        function addAIMsg(role, text, shouldSpeak = true) {
-            const box = document.getElementById('ai-messages');
-            const div = document.createElement('div');
-            const isUser = role === 'user';
-            div.className = `p-3 rounded-2xl max-w-[90%] whitespace-pre-wrap ${
-                isUser ? 'bg-indigo-600 text-white ml-auto' : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 mr-auto'
-            }`;
-            div.textContent = text;
-            box.appendChild(div);
-            box.scrollTop = box.scrollHeight;
-            if (!isUser && shouldSpeak && state.tts) speak(text);
+        function toggleTTS() {
+            state.tts = !state.tts;
+            document.getElementById('tts-btn').textContent = `เสียง: ${state.tts ? 'เปิด' : 'ปิด'}`;
+            if (!state.tts && window.speechSynthesis) window.speechSynthesis.cancel();
         }
 
-        function loadVoices() {
+        function initToneSelect() {
             const sel = document.getElementById('tone-select');
-            if (sel && !sel.options.length) {
-                sel.innerHTML = VOICE_TONES
-                    .map(t => `<option value="${t.id}">${t.label}</option>`) .join(''); } if (sel) { sel.value = VOICE_TONES.some(t => t.id === state.cfg.toneId) ? state.cfg.toneId : 'normal'; }  if (!('speechSynthesis' in window)) return; const all = window.speechSynthesis.getVoices(); thaiVoice = all.find(v => v.lang.toLowerCase().startsWith('th')) \vert{}\vert{} null; }  function changeTone(toneId, testSpeak = true) { state.cfg.toneId = toneId; safeSet('local', CFG_KEY, JSON.stringify(state.cfg)); if (testSpeak && state.tts) { const tone = VOICE_TONES.find(t => t.id === toneId) \vert{}\vert{} VOICE_TONES[0]; speak(`สวัสดีครับ เปลี่ยนเป็น${tone.label}แล้ว`);
-            }
+            if (!sel || sel.options.length) return;
+            sel.innerHTML = VOICE_TONES.map(t => `<option value="${t.id}">${t.label}</option>`).join('');
+            sel.value = state.tone;
         }
-
+        function changeTone(id) { state.tone = id; }
         function cycleTone() {
-            const curId = state.cfg.toneId || 'normal';
-            const idx = VOICE_TONES.findIndex(t => t.id === curId);
+            const idx = VOICE_TONES.findIndex(t => t.id === state.tone);
             const next = VOICE_TONES[(idx + 1) % VOICE_TONES.length];
+            state.tone = next.id;
             const sel = document.getElementById('tone-select');
             if (sel) sel.value = next.id;
-            changeTone(next.id, true);
         }
-
-        if ('speechSynthesis' in window) {
-            window.speechSynthesis.onvoiceschanged = loadVoices;
-            loadVoices();
-        }
-
-        function speak(text) {
+        function loadVoices() {
             if (!('speechSynthesis' in window)) return;
+            const voices = window.speechSynthesis.getVoices();
+            thaiVoice = voices.find(v => /th/i.test(v.lang)) || null;
+        }
+        function speak(text) {
+            if (!state.tts || !('speechSynthesis' in window) || !text) return;
             window.speechSynthesis.cancel();
-            const cleanText = String(text).replace(/[*#`_~>]/g, '').replace(/\n+/g, ' ').trim();
-            if (!cleanText) return;
-
-            const tone = VOICE_TONES.find(t => t.id === state.cfg.toneId) || VOICE_TONES[0];
-            const u = new SpeechSynthesisUtterance(cleanText);
-            if (thaiVoice) {
-                u.voice = thaiVoice;
-                u.lang = thaiVoice.lang;
-            } else {
-                u.lang = 'th-TH';
-            }
+            const tone = VOICE_TONES.find(t => t.id === state.tone) || VOICE_TONES[0];
+            const u = new SpeechSynthesisUtterance(text);
+            if (thaiVoice) u.voice = thaiVoice;
+            u.lang = 'th-TH';
             u.pitch = tone.pitch;
             u.rate = tone.rate;
             state.speaking = true;
@@ -695,108 +681,39 @@
             window.speechSynthesis.speak(u);
         }
 
-        function buildSystemPrompt() {
-            const devSummary = state.devices.map(d =>
-                `${d.id}: ${d.name} (room=${d.room}, type=${d.type}, on=${d.on}${d.temp != null ? `, temp=${d.temp}` : ''}${d.brightness != null ? `, brightness=${d.brightness}` : ''})`
-            ).join('\n');
-            return `คุณคือผู้ช่วยอัจฉริยะส่วนตัวภาษาไทย ตอบได้ทุกเรื่องอย่างเป็นธรรมชาติ (ความรู้ทั่วไป คำนวณ แปลภาษา แนะนำวิธีทำอาหาร พูดคุยทั่วไป ฯลฯ) และควบคุมบ้านอัจฉริยะได้เมื่อผู้ใช้สั่ง
-
-รายการอุปกรณ์ปัจจุบันในบ้าน:
-${devSummary}
-
-กฎการตอบ:
-- ตอบกลับเป็น JSON เท่านั้น ห้ามใส่ markdown code block
-- โครงสร้าง:
-{"reply":"คำตอบภาษาไทยที่อ่านออกเสียงฟังง่าย","transcript":"ข้อความที่ผู้ใช้พูด (ถ้าเป็นเสียง)","actions":[]}
-- ใส่ actions เฉพาะเมื่อผู้ใช้สั่งควบคุมอุปกรณ์จริงเท่านั้น รูปแบบที่รองรับ:
-  - {"type":"toggle","id":"d1","on":true}
-  - {"type":"temp","id":"d2","temp":24}
-  - {"type":"brightness","id":"d1","brightness":50}
-  - {"type":"scene","scene":"home|away|sleep|movie"}
-  - {"type":"open_cam","id":"d4"}
-- ถ้าเป็นคำถามทั่วไป ให้ตอบใน reply ตามปกติและให้ actions เป็น []`;
+        function addAIMsg(role, text, shouldSpeak = true) {
+            const box = document.getElementById('ai-messages');
+            const div = document.createElement('div');
+            div.className = role === 'user'
+                ? 'ml-auto max-w-[85%] px-3 py-2 rounded-2xl bg-indigo-600 text-white'
+                : 'mr-auto max-w-[85%] px-3 py-2 rounded-2xl bg-slate-100 dark:bg-slate-800';
+            div.textContent = text;
+            box.appendChild(div);
+            box.scrollTop = box.scrollHeight;
+            if (role === 'assistant' && shouldSpeak) speak(text);
         }
 
-        function parseAndApplyAI(rawText, isVoice = false, userTextForHistory = '') {
-            const cleaned = rawText.replace(/^```json\s*|^```\s*|\s*```$/g, '').trim();
-            let parsed;
-            try {
-                parsed = JSON.parse(cleaned);
-            } catch {
-                addAIMsg('assistant', rawText.trim() || 'ขออภัยครับ ไม่สามารถตีความคำตอบได้');
-                return;
-            }
-            const userLabel = isVoice ? (parsed.transcript || '') : userTextForHistory;
-            if (isVoice && parsed.transcript) {
-                addAIMsg('user', `🎤 ${parsed.transcript}`, false);
-            }
-            if (Array.isArray(parsed.actions)) {
-                parsed.actions.forEach(a => {
-                    if (a.type === 'toggle' && a.id) toggleDevice(a.id, typeof a.on === 'boolean' ? a.on : null);
-                    else if (a.type === 'temp' && a.id && typeof a.temp === 'number') setProp(a.id, 'temp', Math.min(30, Math.max(16, a.temp)));
-                    else if (a.type === 'brightness' && a.id && typeof a.brightness === 'number') setProp(a.id, 'brightness', Math.min(100, Math.max(0, a.brightness)));
-                    else if (a.type === 'scene' && a.scene) runScene(a.scene);
-                    else if (a.type === 'open_cam' && a.id) openCam(a.id);
-                });
-            }
-            if (parsed.reply) {
-                addAIMsg('assistant', parsed.reply);
-                if (userLabel) {
-                    state.history.push({ role: 'user', parts: [{ text: userLabel }] });
-                    state.history.push({ role: 'model', parts: [{ text: JSON.stringify({ reply: parsed.reply, actions: parsed.actions || [] }) }] });
-                    state.history = state.history.slice(-16);
-                }
-            }
-        }
-
-        async function callGemini(parts, isVoice = false) {
-            const key = (state.cfg.geminiKey || '').trim();
-            if (!key) {
-                addAIMsg('assistant', 'กรุณากรอก Gemini API Key ในหน้า "ตั้งค่า" ก่อนใช้งาน AI ครับ');
-                return;
-            }
+        async function callGemini(parts) {
+            const key = state.cfg.geminiKey;
+            if (!key) return 'ยังไม่ได้ตั้งค่า Gemini API Key ครับ กดปุ่ม "ตั้งค่า" ด้านบนเพื่อกรอกได้เลย';
             const model = state.cfg.model || DEFAULT_MODEL;
-            const userText = !isVoice ? (parts.find(p => p.text)?.text || '') : '';
-            state.busy = true;
-            updateMicUI();
-            try {
-                const res = await fetch(
-                    `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
-                    {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            system_instruction: { parts: [{ text: buildSystemPrompt() }] },
-                            contents: [...state.history, { role: 'user', parts }],
-                            generationConfig: { responseMimeType: 'application/json' }
-                        })
-                    }
-                );
-
-                const rawBody = await res.text();
-                let data = null;
-                try {
-                    data = rawBody ? JSON.parse(rawBody) : null;
-                } catch {
-                    throw new Error(`เซิร์ฟเวอร์ตอบกลับไม่ใช่ JSON (HTTP ${res.status}): ${rawBody.slice(0, 120) || 'ว่างเปล่า'}`);
-                }
-
-                if (!res.ok) {
-                    throw new Error(data?.error?.message || `HTTP ${res.status}`);
-                }
-
-                const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                if (!text) {
-                    throw new Error('AI ไม่ได้ส่งข้อความตอบกลับมา (อาจติดเงื่อนไขความปลอดภัยหรือ API Key/โควตา)');
-                }
-                parseAndApplyAI(text, isVoice, userText);
-            } catch (err) {
-                logCmd('ai_error', { message: err.message });
-                addAIMsg('assistant', `เกิดข้อผิดพลาดในการเชื่อมต่อ AI: ${err.message}`);
-            } finally {
-                state.busy = false;
-                updateMicUI();
-            }
+            const deviceSummary = state.devices.map(d => `${d.id}:${d.name}(${d.type},${d.on ? 'on' : 'off'})`).join(', ');
+            const contents = [
+                ...state.history.slice(-6),
+                { role: 'user', parts }
+            ];
+            const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    systemInstruction: {
+                        parts: [{ text: `คุณคือผู้ช่วย SmartHome OS ตอบภาษาไทยสั้นกระชับ อุปกรณ์ปัจจุบัน: ${deviceSummary}` }]
+                    },
+                    contents
+                })
+            });
+            const data = await res.json();
+            return data?.candidates?.[0]?.content?.parts?.[0]?.text || 'ขออภัย ไม่สามารถประมวลผลคำตอบได้';
         }
 
         async function sendAI(e) {
@@ -806,89 +723,67 @@ ${devSummary}
             if (!text || state.busy) return;
             inp.value = '';
             addAIMsg('user', text, false);
-            await callGemini([{ text }], false);
-        }
-
-        function updateMicUI() {
-            const hdrLabel = document.getElementById('hdr-mic-label');
-            const drawerBtn = document.getElementById('always-mic-btn');
-            const status = document.getElementById('mic-status-text');
-            const hdrBtn = document.getElementById('hdr-mic-btn');
-
-            if (!state.autoMic) {
-                hdrLabel.textContent = 'ไมค์ AI: ปิด';
-                drawerBtn.textContent = 'ไมค์ AI: ปิด';
-                status.textContent = 'ไมค์ปิดอยู่';
-                hdrBtn.classList.remove('bg-emerald-600', 'text-white');
-                hdrBtn.classList.add('bg-slate-100', 'dark:bg-slate-800');
-            } else if (state.busy) {
-                hdrLabel.textContent = 'กำลังคิด...';
-                drawerBtn.textContent = 'กำลังคิด...';
-                status.textContent = 'กำลังส่งเสียงให้ Gemini...';
-            } else if (isRecordingUtterance) {
-                hdrLabel.textContent = 'กำลังฟัง...';
-                drawerBtn.textContent = 'กำลังฟัง...';
-                status.textContent = 'ตรวจพบเสียงพูด กำลังบันทึก...';
-            } else {
-                hdrLabel.textContent = 'ไมค์ AI: เปิด';
-                drawerBtn.textContent = 'ไมค์ AI: เปิด';
-                status.textContent = 'รอฟังคำสั่งเสียง...';
-                hdrBtn.classList.remove('bg-slate-100', 'dark:bg-slate-800');
-                hdrBtn.classList.add('bg-emerald-600', 'text-white');
+            state.busy = true;
+            try {
+                const reply = await callGemini([{ text }]);
+                state.history.push({ role: 'user', parts: [{ text }] }, { role: 'model', parts: [{ text: reply }] });
+                addAIMsg('assistant', reply, true);
+            } catch (err) {
+                addAIMsg('assistant', 'เกิดข้อผิดพลาดในการเชื่อมต่อ Gemini API', false);
+            } finally {
+                state.busy = false;
             }
         }
 
-        async function toggleAutoMic() {
-            if (state.autoMic) stopAutoMic();
-            else await startAutoMic();
+        function updateMicLabels() {
+            const txt = state.autoMic ? 'ไมค์ AI: เปิด' : 'ไมค์ AI: ปิด';
+            document.getElementById('hdr-mic-label').textContent = txt;
+            document.getElementById('always-mic-btn').textContent = txt;
+            document.getElementById('mic-status-text').textContent = state.autoMic ? 'กำลังฟังเสียงอัตโนมัติ (VAD)' : 'ไมค์ปิดอยู่';
         }
 
         async function startAutoMic() {
             if (state.autoMic) return;
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                document.getElementById('mic-status-text').textContent = 'เบราว์เซอร์ไม่รองรับไมค์';
+                return;
+            }
             try {
-                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-                    throw new Error('เบราว์เซอร์นี้ไม่รองรับไมโครโฟน หรือไม่ได้เปิดผ่าน HTTPS/localhost');
-                }
                 mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
                 audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-                const source = audioCtx.createMediaStreamSource(mediaStream);
+                const src = audioCtx.createMediaStreamSource(mediaStream);
                 analyser = audioCtx.createAnalyser();
                 analyser.fftSize = 512;
-                source.connect(analyser);
-
+                src.connect(analyser);
                 state.autoMic = true;
-                logCmd('mic_start', { ok: true });
-                updateMicUI();
+                updateMicLabels();
                 monitorVAD();
             } catch (err) {
                 logCmd('mic_error', { message: err.message });
-                document.getElementById('mic-status-text').textContent = `เปิดไมค์ไม่สำเร็จ: ${err.message}`;
+                document.getElementById('mic-status-text').textContent = 'ไม่ได้รับอนุญาตใช้ไมค์';
             }
         }
 
         function stopAutoMic() {
             state.autoMic = false;
-            isRecordingUtterance = false;
             if (vadRAF) cancelAnimationFrame(vadRAF);
-            vadRAF = null;
             if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
-            mediaRecorder = null;
-            if (mediaStream) {
-                mediaStream.getTracks().forEach(t => t.stop());
-                mediaStream = null;
-            }
-            if (audioCtx) {
-                audioCtx.close().catch(() => {});
-                audioCtx = null;
-            }
+            if (mediaStream) mediaStream.getTracks().forEach(t => t.stop());
+            if (audioCtx) audioCtx.close().catch(() => {});
+            mediaStream = audioCtx = analyser = mediaRecorder = null;
+            isRecordingUtterance = false;
             document.getElementById('vad-meter').style.width = '0%';
-            logCmd('mic_stop', { ok: true });
-            updateMicUI();
+            updateMicLabels();
+        }
+
+        function toggleAutoMic() {
+            if (state.autoMic) stopAutoMic();
+            else startAutoMic();
         }
 
         function monitorVAD() {
             if (!state.autoMic || !analyser) return;
-            const buf = new Uint8Array(analyser.fftSize);
+            const buf = new Uint8Array(analyser.frequencyBinCount);
             analyser.getByteTimeDomainData(buf);
             let sum = 0;
             for (let i = 0; i < buf.length; i++) {
@@ -896,76 +791,65 @@ ${devSummary}
                 sum += v * v;
             }
             const rms = Math.sqrt(sum / buf.length);
-            document.getElementById('vad-meter').style.width = `${Math.min(100, Math.round(rms * 600))}%`;
+            document.getElementById('vad-meter').style.width = Math.min(100, Math.round(rms * 400)) + '%';
 
-            const threshold = state.cfg.vadThreshold ?? 0.035;
-            const now = Date.now();
-
-            if (!state.busy && !state.speaking) {
-                if (rms >= threshold) {
-                    lastVoiceTime = now;
-                    if (!isRecordingUtterance) startUtterance();
-                } else if (isRecordingUtterance && now - lastVoiceTime > 1200) {
-                    finishUtterance();
+            const threshold = state.cfg.vadThreshold || 0.035;
+            const now = performance.now();
+            if (!state.speaking && rms > threshold) {
+                lastVoiceTime = now;
+                if (!isRecordingUtterance && mediaStream) {
+                    audioChunks = [];
+                    mediaRecorder = new MediaRecorder(mediaStream);
+                    mediaRecorder.ondataavailable = e => { if (e.data.size) audioChunks.push(e.data); };
+                    mediaRecorder.onstop = handleRecordedAudio;
+                    mediaRecorder.start();
+                    isRecordingUtterance = true;
+                    recordStartTime = now;
                 }
+            } else if (isRecordingUtterance && now - lastVoiceTime > 900 && now - recordStartTime > 500) {
+                isRecordingUtterance = false;
+                if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
             }
             vadRAF = requestAnimationFrame(monitorVAD);
         }
 
-        function startUtterance() {
-            if (!mediaStream) return;
-            audioChunks = [];
-            recordStartTime = Date.now();
-            isRecordingUtterance = true;
-            const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
-            mediaRecorder = new MediaRecorder(mediaStream, { mimeType: mime });
-            mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
-            mediaRecorder.onstop = () => {
-                const duration = Date.now() - recordStartTime;
-                if (duration < 400 || !audioChunks.length || !state.autoMic) return;
-                const blob = new Blob(audioChunks, { type: mime });
-                sendAudioToGemini(blob, mime.split(';')[0]);
-            };
-            mediaRecorder.start();
-            updateMicUI();
-        }
-
-        function finishUtterance() {
-            isRecordingUtterance = false;
-            if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
-            updateMicUI();
-        }
-
-        function sendAudioToGemini(blob, mimeType) {
+        async function handleRecordedAudio() {
+            if (!audioChunks.length || !state.cfg.geminiKey || state.busy) return;
+            const blob = new Blob(audioChunks, { type: mediaRecorder?.mimeType || 'audio/webm' });
             const reader = new FileReader();
-            reader.onloadend = () => {
-                const base64 = reader.result.split(',')[1];
-                callGemini([
-                    { text: 'ฟังคำพูดหรือคำสั่งภาษาไทยนี้ แล้วตอบกลับเป็น JSON ตามรูปแบบที่กำหนด พร้อมใส่ transcript' },
-                    { inline_data: { mime_type: mimeType, data: base64 } }
-                ], true);
+            reader.onloadend = async () => {
+                const base64 = String(reader.result).split(',')[1];
+                if (!base64) return;
+                state.busy = true;
+                try {
+                    const reply = await callGemini([
+                        { inlineData: { mimeType: blob.type || 'audio/webm', data: base64 } },
+                        { text: 'ฟังคำสั่งเสียงนี้และตอบกลับสั้น ๆ เป็นภาษาไทย' }
+                    ]);
+                    addAIMsg('assistant', reply, true);
+                } finally {
+                    state.busy = false;
+                }
             };
             reader.readAsDataURL(blob);
         }
 
-        function escapeHtml(str) {
-            return String(str).replace(/[&<>"']/g, m => ({
-                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-            }[m]));
-        }
-
-        function updateClock() {
+        setInterval(() => {
             const now = new Date();
-            document.getElementById('clock-time').textContent = now.toLocaleTimeString('th-TH');
-            document.getElementById('clock-date').textContent = now.toLocaleDateString('th-TH', {
-                weekday: 'short', day: 'numeric', month: 'short', year: 'numeric'
-            });
+            const t = document.getElementById('clock-time');
+            const d = document.getElementById('clock-date');
+            if (t) t.textContent = now.toLocaleTimeString('th-TH');
+            if (d) d.textContent = now.toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' });
+        }, 1000);
+
+        if ('speechSynthesis' in window) {
+            window.speechSynthesis.onvoiceschanged = loadVoices;
         }
 
-        updateClock();
-        setInterval(updateClock, 1000);
-        if (isAuthed()) bootApp(false);
-        else refreshIcons();
+        window.addEventListener('DOMContentLoaded', () => {
+            refreshIcons();
+            if (isAuthed()) bootApp(false);
+        });
     </script>
 </body>
 </html>
