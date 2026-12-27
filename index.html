@@ -301,6 +301,7 @@
             tts: true,
             history: [],
             alwaysMic: false,
+            micBlocked: false,
             speaking: false,
             busy: false
         };
@@ -835,13 +836,15 @@ actions ที่รองรับ:
 
         function scheduleRecognizerRestart(delay = 350) {
             clearTimeout(restartTimer);
-            if (!state.alwaysMic || state.speaking) return;
+            if (!state.alwaysMic || state.speaking || state.micBlocked) return;
             restartTimer = setTimeout(() => {
-                if (!state.alwaysMic || state.speaking) return;
+                if (!state.alwaysMic || state.speaking || state.micBlocked) return;
                 try {
                     recognizer.start();
                     updateMicUI('กำลังฟังต่อเนื่อง...', true);
-                } catch {}
+                } catch (err) {
+                    logCmd('mic_restart_err', { error: err?.name || String(err) });
+                }
             }, delay);
         }
 
@@ -856,6 +859,7 @@ actions ที่รองรับ:
                 addAIMsg('assistant', 'เบราว์เซอร์นี้ไม่รองรับไมค์ต่อเนื่อง (แนะนำ Chrome/Edge บน HTTPS)', false);
                 return;
             }
+            state.micBlocked = false;
             state.alwaysMic = true;
             updateMicUI('กำลังฟังต่อเนื่อง...', true);
 
@@ -864,6 +868,7 @@ actions ที่รองรับ:
                 recognizer.lang = 'th-TH';
                 recognizer.continuous = false;
                 recognizer.interimResults = false;
+
                 recognizer.onresult = (ev) => {
                     if (state.speaking || state.busy) return;
                     const transcript = ev.results?.[ev.results.length - 1]?.[0]?.transcript?.trim();
@@ -873,21 +878,33 @@ actions ที่รองรับ:
                         processUserText(transcript);
                     }
                 };
+
                 recognizer.onerror = (ev) => {
                     logCmd('mic_error', { error: ev.error });
                     if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+                        state.micBlocked = true;
                         stopAlwaysOnMic();
-                        addAIMsg('assistant', 'เบราว์เซอร์บล็อกบริการไมค์ต่อเนื่อง (service-not-allowed) ลองปิด VPN/Extension หรือใช้ Chrome/Edge ปกติ แล้วพิมพ์สั่งแทนได้ครับ', false);
+                        updateMicUI('ไมค์ถูกบล็อก (service-not-allowed)', false);
+                        addAIMsg('assistant', 'เบราว์เซอร์บล็อกบริการไมค์ต่อเนื่อง (service-not-allowed) ระบบหยุดฟังอัตโนมัติแล้วครับ ลองปิด VPN/Extension หรือใช้ Chrome/Edge ปกติ แล้วพิมพ์สั่งแทนได้ครับ', false);
                     } else if (ev.error === 'audio-capture') {
+                        state.micBlocked = true;
                         stopAlwaysOnMic();
+                        updateMicUI('ไม่พบไมโครโฟน', false);
                         addAIMsg('assistant', 'ไม่พบไมโครโฟนที่ใช้งานได้ครับ', false);
                     }
                 };
+
                 recognizer.onend = () => {
+                    if (state.micBlocked) return;
                     scheduleRecognizerRestart(300);
                 };
             }
-            try { recognizer.start(); } catch {}
+
+            try {
+                recognizer.start();
+            } catch (err) {
+                logCmd('mic_start_err', { error: err?.name || String(err) });
+            }
         }
 
         function stopAlwaysOnMic() {
@@ -896,7 +913,7 @@ actions ที่รองรับ:
             if (recognizer) {
                 try { recognizer.abort(); } catch {}
             }
-            updateMicUI('ไมค์ปิดอยู่', false);
+            updateMicUI(state.micBlocked ? 'ไมค์ถูกบล็อก' : 'ไมค์ปิดอยู่', false);
         }
 
         function escapeHtml(s) {
