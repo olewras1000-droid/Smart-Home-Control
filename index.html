@@ -25,7 +25,7 @@
             -webkit-appearance: none; height: 18px; width: 18px; border-radius: 50%;
             background: #ffffff; box-shadow: 0 2px 6px rgba(0,0,0,0.35); cursor: pointer; margin-top: -6px;
         }
-        input[type=range]::-webkit-slider-runnable-track { width: 100%; height: 6px; border-radius: 999px; }
+        input[type=range]::-webkit-slider-runnable-track { width: 100%; height: 6px; border-radius: 999px; background: rgba(148,163,184,0.35); }
         @keyframes scanline { 0% { transform: translateY(-100%); } 100% { transform: translateY(100%); } }
         .cctv-scanline { background: linear-gradient(to bottom, transparent, rgba(34, 197, 94, 0.16), transparent); animation: scanline 4s linear infinite; }
     </style>
@@ -55,7 +55,7 @@
                     <div class="relative">
                         <input id="login-pass" type="password" required autocomplete="current-password" placeholder="กรอกรหัสผ่าน" class="w-full px-4 py-2.5 pr-11 rounded-xl bg-slate-950 border border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
                         <button type="button" onclick="togglePassVisibility()" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white">
-                            <i id="pass-eye" data-lucide="eye" class="w-4 h-4"></i>
+                            <i data-lucide="eye" class="w-4 h-4"></i>
                         </button>
                     </div>
                 </div>
@@ -69,7 +69,7 @@
         </div>
     </section>
 
-    <!-- APP SHELL (ซ่อนจนกว่าจะล็อกอินสำเร็จ) -->
+    <!-- APP SHELL -->
     <div id="app-shell" class="hidden flex-1 flex flex-col">
         <header class="sticky top-0 z-30 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
             <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
@@ -223,6 +223,14 @@
                     <input id="cfg-gemini" type="password" placeholder="AIza..." class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
                 </div>
                 <div>
+                    <label class="block text-xs font-medium mb-1">โมเดล Gemini</label>
+                    <select id="cfg-model" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+                        <option value="gemini-2.5-flash">gemini-2.5-flash (แนะนำ)</option>
+                        <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                        <option value="gemini-1.5-flash">gemini-1.5-flash</option>
+                    </select>
+                </div>
+                <div>
                     <label class="block text-xs font-medium mb-1">Webhook / Home Assistant URL (ไม่บังคับ)</label>
                     <input id="cfg-webhook" type="url" placeholder="https://..." class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
                 </div>
@@ -240,6 +248,7 @@
             <div class="font-bold text-sm flex items-center gap-2"><i data-lucide="sparkles" class="w-4 h-4 text-indigo-500"></i> SmartHome AI</div>
             <div class="flex items-center gap-1">
                 <button id="tts-btn" onclick="toggleTTS()" class="px-2 py-1 rounded-lg text-xs bg-indigo-500/15 text-indigo-500">เสียง: เปิด</button>
+                <button onclick="clearAI()" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800" title="ล้างแชท"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
                 <button onclick="toggleAI(false)" class="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"><i data-lucide="x" class="w-4 h-4"></i></button>
             </div>
         </div>
@@ -291,7 +300,11 @@
             const el = document.getElementById('logs-content');
             if (el) el.textContent = state.logs.join('\n');
             if (state.cfg.webhook) {
-                fetch(state.cfg.webhook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, payload }) }).catch(() => {});
+                fetch(state.cfg.webhook, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action, payload })
+                }).catch(() => {});
             }
         }
 
@@ -335,9 +348,12 @@
         function bootApp() {
             document.getElementById('login-screen').classList.add('hidden');
             document.getElementById('app-shell').classList.remove('hidden');
+            document.getElementById('connection-text').textContent = state.cfg.webhook ? 'เชื่อมต่อ Webhook แล้ว' : 'ระบบจำลองพร้อมใช้งาน';
             renderDevices();
             renderStats();
-            addAIMsg('assistant', 'สวัสดีครับ ผมพร้อมช่วยคุยและควบคุมอุปกรณ์ในบ้านแล้วครับ');
+            if (!document.getElementById('ai-messages').children.length) {
+                addAIMsg('assistant', 'สวัสดีครับ ผมพร้อมช่วยคุยและควบคุมอุปกรณ์ในบ้านแล้วครับ');
+            }
             lucide.createIcons();
         }
 
@@ -368,6 +384,10 @@
         function renderDevices() {
             const grid = document.getElementById('devices-grid');
             const list = state.room === 'all' ? state.devices : state.devices.filter(d => d.room === state.room);
+            if (!list.length) {
+                grid.innerHTML = `<div class="col-span-full text-center py-10 text-sm text-slate-500 border border-dashed border-slate-700 rounded-2xl">ยังไม่มีอุปกรณ์ในห้องนี้ กดปุ่ม "เพิ่มอุปกรณ์" ด้านบนได้เลยครับ</div>`;
+                return;
+            }
             grid.innerHTML = list.map(d => `
                 <div class="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800 space-y-3">
                     <div class="flex items-center justify-between gap-2">
@@ -427,7 +447,10 @@
             saveDevices();
         }
 
-        function openAddDevice() { document.getElementById('add-modal').classList.replace('hidden', 'flex'); }
+        function openAddDevice() {
+            document.getElementById('add-room').value = state.room === 'all' ? 'living' : state.room;
+            document.getElementById('add-modal').classList.replace('hidden', 'flex');
+        }
         function closeAddDevice() { document.getElementById('add-modal').classList.replace('flex', 'hidden'); }
         function toggleCamInput() {
             const isCam = document.getElementById('add-type').value === 'camera';
@@ -465,6 +488,8 @@
                 body.innerHTML = '<div class="text-sm text-slate-400">กล้องถูกปิดอยู่</div>';
             } else if (d.streamUrl && /\.(mp4|webm)(\?|$)/i.test(d.streamUrl)) {
                 body.innerHTML = `<video src="${escapeHtml(d.streamUrl)}" autoplay muted controls playsinline class="w-full h-full object-contain"></video>`;
+            } else if (d.streamUrl && /\.(mjpg|mjpeg|jpg|jpeg|png)(\?|$)/i.test(d.streamUrl)) {
+                body.innerHTML = `<img src="${escapeHtml(d.streamUrl)}" class="w-full h-full object-contain" alt="CCTV">`;
             } else if (d.streamUrl && /^https?:\/\//i.test(d.streamUrl)) {
                 body.innerHTML = `<iframe src="${escapeHtml(d.streamUrl)}" class="w-full h-full border-0" allowfullscreen></iframe>`;
             } else {
@@ -479,12 +504,14 @@
 
         function openSettings() {
             document.getElementById('cfg-gemini').value = state.cfg.geminiKey || '';
+            document.getElementById('cfg-model').value = state.cfg.model || 'gemini-2.5-flash';
             document.getElementById('cfg-webhook').value = state.cfg.webhook || '';
             document.getElementById('settings-modal').classList.replace('hidden', 'flex');
         }
         function closeSettings() { document.getElementById('settings-modal').classList.replace('flex', 'hidden'); }
         function saveSettings() {
             state.cfg.geminiKey = document.getElementById('cfg-gemini').value.trim();
+            state.cfg.model = document.getElementById('cfg-model').value;
             state.cfg.webhook = document.getElementById('cfg-webhook').value.trim();
             localStorage.setItem(CFG_KEY, JSON.stringify(state.cfg));
             document.getElementById('connection-text').textContent = state.cfg.webhook ? 'เชื่อมต่อ Webhook แล้ว' : 'ระบบจำลองพร้อมใช้งาน';
@@ -498,6 +525,11 @@
             state.tts = !state.tts;
             document.getElementById('tts-btn').textContent = `เสียง: ${state.tts ? 'เปิด' : 'ปิด'}`;
         }
+        function clearAI() {
+            state.history = [];
+            document.getElementById('ai-messages').innerHTML = '';
+            addAIMsg('assistant', 'ล้างประวัติแชทเรียบร้อยครับ');
+        }
         function toggleLogs(open) {
             document.getElementById('logs-modal').classList.toggle('hidden', !open);
             document.getElementById('logs-modal').classList.toggle('flex', open);
@@ -506,7 +538,9 @@
         function addAIMsg(role, text) {
             const box = document.getElementById('ai-messages');
             const div = document.createElement('div');
-            div.className = role === 'user' ? 'ml-auto max-w-[85%] bg-indigo-600 text-white rounded-2xl px-3.5 py-2' : 'mr-auto max-w-[85%] bg-slate-100 dark:bg-slate-800 rounded-2xl px-3.5 py-2';
+            div.className = role === 'user'
+                ? 'ml-auto max-w-[85%] bg-indigo-600 text-white rounded-2xl px-3.5 py-2 whitespace-pre-wrap'
+                : 'mr-auto max-w-[85%] bg-slate-100 dark:bg-slate-800 rounded-2xl px-3.5 py-2 whitespace-pre-wrap';
             div.textContent = text;
             box.appendChild(div);
             box.scrollTop = box.scrollHeight;
@@ -525,29 +559,54 @@
             inp.value = '';
             addAIMsg('user', text);
 
-            if (!state.cfg.geminiKey) {
+            const key = (state.cfg.geminiKey || '').trim();
+            const model = state.cfg.model || 'gemini-2.5-flash';
+            if (!key) {
                 addAIMsg('assistant', 'ยังไม่ได้ใส่ Gemini API Key ครับ กดปุ่ม "ตั้งค่า" ด้านบนเพื่อกรอกคีย์ก่อนใช้งาน AI');
                 return;
             }
+
+            const statusSummary = state.devices.map(d => `${d.name} (${d.room}, ${d.type}): ${d.on ? 'เปิด' : 'ปิด'}`).join('; ');
+            state.history.push({ role: 'user', parts: [{ text }] });
+
             try {
-                const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(state.cfg.geminiKey)}`, {
+                const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        contents: [{ role: 'user', parts: [{ text: `คุณเป็นผู้ช่วยบ้านอัจฉริยะ ตอบภาษาไทยกระชับ: ${text}` }] }]
+                        systemInstruction: {
+                            parts: [{ text: `คุณคือ SmartHome AI ผู้ช่วยบ้านอัจฉริยะ ตอบภาษาไทยสุภาพกระชับ พูดคุยทั่วไปก็ได้ สถานะอุปกรณ์ปัจจุบัน: ${statusSummary}` }]
+                        },
+                        contents: state.history.slice(-12)
                     })
                 });
                 const data = await res.json();
-                const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || 'ไม่ได้รับคำตอบจาก API ครับ';
+                if (!res.ok) {
+                    const errMsg = data?.error?.message || 'ไม่ทราบสาเหตุ';
+                    addAIMsg('assistant', `API Error (${res.status}): ${errMsg}`);
+                    state.history.pop();
+                    return;
+                }
+                const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (!reply) {
+                    addAIMsg('assistant', 'ไม่ได้รับข้อความตอบกลับจาก API (ลองเปลี่ยนโมเดลในหน้าตั้งค่าครับ)');
+                    state.history.pop();
+                    return;
+                }
+                state.history.push({ role: 'model', parts: [{ text: reply }] });
                 addAIMsg('assistant', reply);
-            } catch {
-                addAIMsg('assistant', 'เชื่อมต่อ Gemini API ไม่สำเร็จ ตรวจสอบคีย์หรือเครือข่ายอีกครั้งครับ');
+            } catch (err) {
+                state.history.pop();
+                addAIMsg('assistant', `เชื่อมต่อไม่สำเร็จ: ${err.message}`);
             }
         }
 
         function startVoice() {
             const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-            if (!SR) return;
+            if (!SR) {
+                addAIMsg('assistant', 'เบราว์เซอร์นี้ไม่รองรับการสั่งด้วยเสียงครับ');
+                return;
+            }
             const rec = new SR();
             rec.lang = 'th-TH';
             rec.onresult = (ev) => {
