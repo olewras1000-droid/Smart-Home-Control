@@ -229,6 +229,13 @@
                     <input id="cfg-gemini" type="password" placeholder="AIza..." class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
                 </div>
                 <div>
+                    <label class="block text-xs font-medium mb-1">API Endpoint Mode</label>
+                    <select id="cfg-api-mode" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+                        <option value="generateContent">generateContent (v1beta)</option>
+                        <option value="interactions">interactions (v1beta/interactions)</option>
+                    </select>
+                </div>
+                <div>
                     <label class="block text-xs font-medium mb-1">โมเดล Gemini</label>
                     <select id="cfg-model" class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
                         <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (แนะนำ)</option>
@@ -316,6 +323,9 @@
             if (!m || RETIRED_MODELS.has(m)) return DEFAULT_MODEL;
             return m;
         }
+        function normalizeApiMode(mode) {
+            return mode === 'interactions' ? 'interactions' : 'generateContent';
+        }
         function getStore(type) {
             try { return type === 'session' ? window.sessionStorage : window.localStorage; }
             catch { return null; }
@@ -367,6 +377,7 @@
 
         const savedCfg = safeJsonParse(safeGet('local', CFG_KEY), {});
         savedCfg.model = normalizeModel(savedCfg.model);
+        savedCfg.apiMode = normalizeApiMode(savedCfg.apiMode);
 
         let state = {
             room: 'all',
@@ -652,6 +663,7 @@
 
         function openSettings() {
             document.getElementById('cfg-gemini').value = state.cfg.geminiKey || '';
+            document.getElementById('cfg-api-mode').value = normalizeApiMode(state.cfg.apiMode);
             document.getElementById('cfg-model').value = normalizeModel(state.cfg.model);
             document.getElementById('cfg-vad').value = state.cfg.vadThreshold || 0.035;
             document.getElementById('cfg-webhook').value = state.cfg.webhook || '';
@@ -665,6 +677,7 @@
         function saveSettings() {
             state.cfg = {
                 geminiKey: document.getElementById('cfg-gemini').value.trim(),
+                apiMode: normalizeApiMode(document.getElementById('cfg-api-mode').value),
                 model: normalizeModel(document.getElementById('cfg-model').value),
                 vadThreshold: Number(document.getElementById('cfg-vad').value) || 0.035,
                 webhook: document.getElementById('cfg-webhook').value.trim()
@@ -816,6 +829,54 @@
             return results;
         }
 
+        function runLocalFallbackCommands(text) {
+            const q = String(text || '').trim().toLowerCase();
+            if (!q) return null;
+
+            if (q.includes('เวลา') || q.includes('กี่โมง') || q.includes('วันนี้วันอะไร') || q.includes('วันที่')) {
+                return `ตอนนี้คือ ${getNowContext()}`;
+            }
+            if (q.includes('เข้านอน') || q.includes('นอนแล้ว')) {
+                runScene('sleep');
+                return 'เปิดโหมดเข้านอนแล้วครับ (ปิดไฟ/ทีวี และตั้งแอร์ 25°C)';
+            }
+            if (q.includes('ไม่อยู่บ้าน') || q.includes('ออกจากบ้าน')) {
+                runScene('away');
+                return 'เปิดโหมดไม่อยู่บ้านแล้วครับ (ปิดเครื่องใช้ไฟฟ้าและเปิดกล้อง)';
+            }
+            if (q.includes('อยู่บ้าน') || q.includes('กลับบ้าน')) {
+                runScene('home');
+                return 'เปิดโหมดอยู่บ้านแล้วครับ (เปิดไฟและแอร์)';
+            }
+            if (q.includes('ดูหนัง')) {
+                runScene('movie');
+                return 'เปิดโหมดดูหนังแล้วครับ (หรี่ไฟ 20% และเปิดทีวี)';
+            }
+
+            const tempMatch = q.match(/แอร์.*?(\d{2})/);
+            if (tempMatch) {
+                const temp = Math.min(32, Math.max(16, Number(tempMatch[1])));
+                const acs = state.devices.filter(d => d.type === 'ac');
+                acs.forEach(d => { d.on = true; d.temp = temp; });
+                saveDevices();
+                return acs.length ? `ตั้งแอร์เป็น ${temp}°C แล้วครับ` : 'ไม่พบแอร์ในระบบครับ';
+            }
+
+            if (q.includes('เปิดไฟ')) {
+                const lights = state.devices.filter(d => d.type === 'light');
+                lights.forEach(d => { d.on = true; });
+                saveDevices();
+                return lights.length ? `เปิดไฟ ${lights.length} ดวงแล้วครับ` : 'ไม่พบหลอดไฟในระบบครับ';
+            }
+            if (q.includes('ปิดไฟ')) {
+                const lights = state.devices.filter(d => d.type === 'light');
+                lights.forEach(d => { d.on = false; });
+                saveDevices();
+                return lights.length ? `ปิดไฟ ${lights.length} ดวงแล้วครับ` : 'ไม่พบหลอดไฟในระบบครับ';
+            }
+            return null;
+        }
+
         function parseAIResponseText(raw) {
             const cleaned = String(raw || '')
                 .replace(/^```json\s*/i, '')
@@ -827,7 +888,7 @@
                 const parsed = JSON.parse(cleaned);
                 if (parsed && typeof parsed === 'object') {
                     return {
-                        reply: String(parsed.reply || parsed.message || '').trim(),
+                        reply: String(parsed.reply || parsed.message || parsed.output || '').trim(),
                         actions: Array.isArray(parsed.actions) ? parsed.actions : []
                     };
                 }
@@ -838,7 +899,7 @@
                 try {
                     const parsed = JSON.parse(match[0]);
                     return {
-                        reply: String(parsed.reply || parsed.message || '').trim(),
+                        reply: String(parsed.reply || parsed.message || parsed.output || '').trim(),
                         actions: Array.isArray(parsed.actions) ? parsed.actions : []
                     };
                 } catch {}
@@ -847,26 +908,12 @@
             return { reply: cleaned, actions: [] };
         }
 
-        async function callGemini(parts) {
-            const key = (state.cfg.geminiKey || '').trim();
-            if (!key) {
-                return {
-                    reply: 'ยังไม่ได้ตั้งค่า Gemini API Key ครับ กดปุ่ม "ตั้งค่า" ด้านบนเพื่อกรอกคีย์ก่อน',
-                    isError: true
-                };
-            }
-
-            const model = normalizeModel(state.cfg.model);
+        function buildSystemPrompt() {
             const deviceSummary = state.devices
                 .map(d => `${d.id}:${d.name}[room=${d.room},type=${d.type},on=${d.on ? 'on' : 'off'},temp=${d.temp ?? '-'},brightness=${d.brightness ?? '-'}]`)
                 .join(' | ');
 
-            const contents = [
-                ...state.history.slice(-4),
-                { role: 'user', parts }
-            ];
-
-            const systemText = [
+            return [
                 'คุณคือผู้ช่วยควบคุม SmartHome OS ตอบภาษาไทยให้ตรงคำถาม กระชับ และเป็นธรรมชาติ',
                 `เวลาปัจจุบัน (ห้ามเดาวันเวลาเอง): ${getNowContext()}`,
                 `อุปกรณ์ปัจจุบัน: ${deviceSummary || 'ไม่มีอุปกรณ์'}`,
@@ -882,23 +929,72 @@
                 '- {"op":"room","room":"all|living|bedroom|kitchen|outdoor"}',
                 'หากเป็นคำถามทั่วไปที่ไม่ต้องสั่งอุปกรณ์ ให้ส่ง "actions":[]'
             ].join('\n');
+        }
 
-            const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+        function extractTextFromApiData(data, mode) {
+            if (!data || typeof data !== 'object') return '';
+            if (mode === 'interactions') {
+                if (typeof data.output === 'string') return data.output;
+                if (Array.isArray(data.outputs)) {
+                    return data.outputs.map(o => o?.text || o?.content || '').join('').trim();
+                }
+            }
+            return data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim() || '';
+        }
+
+        async function callGemini(parts) {
+            const key = (state.cfg.geminiKey || '').trim();
+            const textPart = parts.find(p => typeof p?.text === 'string')?.text || '';
+            const localFallback = runLocalFallbackCommands(textPart);
+
+            if (!key) {
+                if (localFallback) return { reply: localFallback, isError: false };
+                return {
+                    reply: 'ยังไม่ได้ตั้งค่า Gemini API Key ครับ กดปุ่ม "ตั้งค่า" ด้านบนเพื่อกรอกคีย์ก่อน',
+                    isError: true
+                };
+            }
+
+            const model = normalizeModel(state.cfg.model);
+            const apiMode = normalizeApiMode(state.cfg.apiMode);
+            const systemText = buildSystemPrompt();
+
+            let endpoint;
+            let body;
+            if (apiMode === 'interactions') {
+                endpoint = `[https://generativelanguage.googleapis.com/v1beta/interactions?key=$](https://generativelanguage.googleapis.com/v1beta/interactions?key=$){encodeURIComponent(key)}`;
+                const promptText = parts
+                    .filter(p => typeof p?.text === 'string')
+                    .map(p => p.text)
+                    .join('\n');
+                body = {
+                    model,
+                    system_instruction: systemText,
+                    input: promptText || 'ตอบคำถามสั้น ๆ เป็นภาษาไทย'
+                };
+            } else {
+                endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+                body = {
+                    systemInstruction: { parts: [{ text: systemText }] },
+                    generationConfig: { responseMimeType: 'application/json' },
+                    contents: [
+                        ...state.history.slice(-4),
+                        { role: 'user', parts }
+                    ]
+                };
+            }
 
             let res;
             try {
                 res = await fetch(endpoint, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        systemInstruction: { parts: [{ text: systemText }] },
-                        generationConfig: { responseMimeType: 'application/json' },
-                        contents
-                    })
+                    body: JSON.stringify(body)
                 });
             } catch (err) {
                 const msg = err?.message || 'เชื่อมต่อเครือข่ายไม่สำเร็จ';
-                logCmd('gemini_network_error', { model, message: msg });
+                logCmd('gemini_network_error', { model, apiMode, message: msg });
+                if (localFallback) return { reply: `${localFallback} (โหมดสำรองในเครื่อง)`, isError: false };
                 return { reply: `เชื่อมต่อ Gemini ไม่ได้ (Network/CORS): ${msg}`, isError: true };
             }
 
@@ -907,20 +1003,27 @@
             try {
                 data = rawText ? JSON.parse(rawText) : null;
             } catch {
-                logCmd('gemini_parse_error', { status: res.status, rawText: rawText.slice(0, 300) });
-                return { reply: `อ่านคำตอบจาก Gemini ไม่ได้ (HTTP ${res.status})`, isError: true };
+                const snippet = rawText.replace(/\s+/g, ' ').slice(0, 220);
+                logCmd('gemini_parse_error', { status: res.status, apiMode, rawText: snippet });
+                if (localFallback) return { reply: `${localFallback} (HTTP ${res.status})`, isError: false };
+                return {
+                    reply: `อ่านคำตอบจาก Gemini ไม่ได้ (HTTP ${res.status}): ${snippet || 'empty body'}`,
+                    isError: true
+                };
             }
 
             if (!res.ok || data?.error) {
-                const apiMsg = data?.error?.message || rawText.slice(0, 200) || 'ไม่ทราบสาเหตุ';
+                const apiMsg = data?.error?.message || rawText.slice(0, 220) || 'ไม่ทราบสาเหตุ';
                 const statusCode = data?.error?.code || res.status;
-                logCmd('gemini_api_error', { model, status: statusCode, message: apiMsg });
-                return { reply: `Gemini API Error (${statusCode}): ${apiMsg}`, isError: true };
+                logCmd('gemini_api_error', { model, apiMode, status: statusCode, message: apiMsg });
+                if (localFallback) return { reply: `${localFallback} (API ${statusCode})`, isError: false };
+                return { reply: `Gemini API Error (${statusCode} / ${apiMode}): ${apiMsg}`, isError: true };
             }
 
-            const textOut = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
+            const textOut = extractTextFromApiData(data, apiMode);
             if (!textOut) {
-                return { reply: 'ไม่ได้รับข้อความตอบกลับจาก Gemini', isError: true };
+                if (localFallback) return { reply: localFallback, isError: false };
+                return { reply: `ไม่ได้รับข้อความตอบกลับจาก Gemini (${apiMode})`, isError: true };
             }
 
             const parsed = parseAIResponseText(textOut);
