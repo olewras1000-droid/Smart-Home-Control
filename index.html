@@ -877,9 +877,10 @@ actions ที่รองรับ:
                     logCmd('mic_error', { error: ev.error });
                     if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
                         stopAlwaysOnMic();
-                        addAIMsg('assistant', 'ไม่ได้รับอนุญาตให้ใช้ไมโครโฟนครับ (เช็กไอคอนแม่กุญแจข้าง URL)', false);
+                        addAIMsg('assistant', 'เบราว์เซอร์บล็อกบริการไมค์ต่อเนื่อง (service-not-allowed) ลองปิด VPN/Extension หรือใช้ Chrome/Edge ปกติ แล้วพิมพ์สั่งแทนได้ครับ', false);
                     } else if (ev.error === 'audio-capture') {
-                        updateMicUI('ไม่พบไมโครโฟนที่ใช้งานได้', true);
+                        stopAlwaysOnMic();
+                        addAIMsg('assistant', 'ไม่พบไมโครโฟนที่ใช้งานได้ครับ', false);
                     }
                 };
                 recognizer.onend = () => {
