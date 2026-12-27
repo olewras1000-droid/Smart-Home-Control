@@ -223,7 +223,7 @@
             </div>
             <div class="space-y-3">
                 <div>
-                    <label class="block text-xs font-medium mb-1">Gemini API Key (จำเป็นสำหรับเสียงอัตโนมัติ)</label>
+                    <label class="block text-xs font-medium mb-1">Gemini API Key (จำเป็นสำหรับ AI และเสียงอัตโนมัติ)</label>
                     <input id="cfg-gemini" type="password" placeholder="AIza..." class="w-full px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
                 </div>
                 <div>
@@ -269,9 +269,15 @@
                 <div id="vad-meter" class="h-full bg-emerald-500 transition-all duration-75" style="width: 0%"></div>
             </div>
         </div>
+        <div class="px-4 py-2 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
+            <button type="button" onclick="cycleVoice()" class="px-2.5 py-1 rounded-lg text-xs bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/25 shrink-0 font-medium">
+                สลับเสียง
+            </button>
+            <select id="voice-select" onchange="changeVoice(this.value)" class="flex-1 min-w-0 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs truncate"></select>
+        </div>
         <div id="ai-messages" class="flex-1 overflow-y-auto p-4 space-y-3 text-sm"></div>
         <form onsubmit="sendAI(event)" class="p-3 border-t border-slate-200 dark:border-slate-800 flex gap-2">
-            <input id="ai-input" type="text" placeholder="พูดได้เลย หรือพิมพ์สั่งเปิด/ปิดไฟ..." class="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
+            <input id="ai-input" type="text" placeholder="ถามได้ทุกเรื่อง หรือสั่งเปิด/ปิดไฟ..." class="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm">
             <button type="submit" class="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-sm">ส่ง</button>
         </form>
     </aside>
@@ -314,7 +320,7 @@
             busy: false
         };
 
-        // ตัวแปรสำหรับ VAD + MediaRecorder
+        let availableVoices = [];
         let mediaStream = null;
         let audioCtx = null;
         let analyser = null;
@@ -326,7 +332,7 @@
         let recordStartTime = 0;
 
         function logCmd(action, payload) {
-            state.logs.unshift(`[${new Date().toLocaleTimeString('th-TH')}] ${action}: ${JSON.stringify(payload)}`);
+            state.logs.unshift(`[${new Date().toLocaleTimeString('th-TH')}] ${action}:${JSON.stringify(payload)}`);
             state.logs = state.logs.slice(0, 100);
             const el = document.getElementById('logs-content');
             if (el) el.textContent = state.logs.join('\n');
@@ -358,7 +364,7 @@
                 err.classList.add('hidden');
                 if (document.getElementById('login-remember').checked) localStorage.setItem(AUTH_KEY, '1');
                 else sessionStorage.setItem(AUTH_KEY, '1');
-                bootApp(true); // เปิดไมค์อัตโนมัติทันทีหลังคลิกเข้าสู่ระบบ
+                bootApp(true);
             } else {
                 err.classList.remove('hidden');
             }
@@ -383,13 +389,12 @@
             document.getElementById('connection-text').textContent = state.cfg.webhook ? 'เชื่อมต่อ Webhook แล้ว' : 'ระบบจำลองพร้อมใช้งาน';
             renderDevices();
             renderStats();
+            loadVoices();
             if (!document.getElementById('ai-messages').children.length) {
-                addAIMsg('assistant', 'สวัสดีครับ ระบบไมค์ AI อัตโนมัติพร้อมทำงานแล้วครับ พูดสั่งเปิด/ปิดไฟ แอร์ หรือเปิดกล้องได้เลย (ต้องกรอก Gemini API Key ในหน้าตั้งค่า)', false);
+                addAIMsg('assistant', 'สวัสดีครับ ถามได้ทุกเรื่องหรือสั่งเปิด/ปิดไฟ แอร์ และกล้องได้เลยครับ (ต้องกรอก Gemini API Key ในหน้าตั้งค่า)', false);
             }
             lucide.createIcons();
-            if (autoStartMic) {
-                startAutoMic();
-            }
+            if (autoStartMic) startAutoMic();
         }
 
         function toggleTheme() { document.documentElement.classList.toggle('dark'); }
@@ -426,7 +431,7 @@
                     <div class="flex items-center justify-between gap-2">
                         <div>
                             <div class="font-semibold text-sm">${escapeHtml(d.name)}</div>
-                            <div class="text-xs text-slate-500">${d.room} • ${d.type}</div>
+                            <div class="text-xs text-slate-500">${d.room} •${d.type}</div>
                         </div>
                         <div class="flex items-center gap-2">
                             <button onclick="toggleDevice('${d.id}')" class="px-3 py-1.5 rounded-xl text-xs font-medium ${d.on ? 'bg-emerald-600 text-white' : 'bg-slate-200 dark:bg-slate-800'}">${d.on ? 'เปิด' : 'ปิด'}</button>
@@ -494,44 +499,52 @@
         function addDevice(e) {
             e.preventDefault();
             const type = document.getElementById('add-type').value;
-            const dev = {
-                id: 'd_' + Date.now(),
-                room: document.getElementById('add-room').value,
-                name: document.getElementById('add-name').value.trim(),
-                type,
-                on: true,
-                brightness: 80,
-                temp: 25,
-                streamUrl: type === 'camera' ? document.getElementById('add-cam-url').value.trim() : '',
-                kw: type === 'ac' ? 1.1 : 0.08
-            };
+            const room = document.getElementById('add-room').value;
+            const name = document.getElementById('add-name').value.trim();
+            if (!name) return;
+
+            const kwMap = { light: 0.06, tv: 0.15, camera: 0.02, ac: 1.1, switch: 0.1 };
+            const dev = { id: 'd' + Date.now(), room, name, type, on: false, kw: kwMap[type] ?? 0.1 };
+            if (type === 'light') dev.brightness = 80;
+            if (type === 'ac') dev.temp = 25;
+            if (type === 'tv') dev.volume = 25;
+            if (type === 'camera') dev.streamUrl = document.getElementById('add-cam-url').value.trim();
+
             state.devices.push(dev);
-            logCmd('add_device', dev);
+            logCmd('add', dev);
             saveDevices();
-            e.target.reset();
-            toggleCamInput();
+            document.getElementById('add-name').value = '';
+            document.getElementById('add-cam-url').value = '';
             closeAddDevice();
         }
 
         function openCam(id) {
-            const d = state.devices.find(x => x.id === id) || state.devices.find(x => x.type === 'camera');
-            if (!d) return false;
-            d.on = true;
-            saveDevices();
-            document.getElementById('cam-modal-title').textContent = d.name;
+            const d = state.devices.find(x => x.id === id);
+            if (!d) return;
+            document.getElementById('cam-modal-title').textContent = `กล้องสด: ${d.name}`;
             const body = document.getElementById('cam-modal-body');
-            if (d.streamUrl && /\.(mp4|webm)(\?|$)/i.test(d.streamUrl)) {
-                body.innerHTML = `<video src="${escapeHtml(d.streamUrl)}" autoplay muted controls playsinline class="w-full h-full object-contain"></video>`;
-            } else if (d.streamUrl && /\.(mjpg|mjpeg|jpg|jpeg|png)(\?|$)/i.test(d.streamUrl)) {
-                body.innerHTML = `<img src="${escapeHtml(d.streamUrl)}" class="w-full h-full object-contain" alt="CCTV">`;
-            } else if (d.streamUrl && /^https?:\/\//i.test(d.streamUrl)) {
-                body.innerHTML = `<iframe src="${escapeHtml(d.streamUrl)}" class="w-full h-full border-0" allowfullscreen></iframe>`;
+
+            if (d.streamUrl) {
+                const url = d.streamUrl;
+                if (/\.(mp4|webm|ogg)(\?.*)?$/i.test(url)) {
+                    body.innerHTML = `<video src="${escapeHtml(url)}" controls autoplay muted playsinline class="w-full h-full object-contain"></video>`;
+                } else if (/mjpeg|mjpg|\.jpg|\.jpeg|\.png/i.test(url)) {
+                    body.innerHTML = `<img src="${escapeHtml(url)}" alt="${escapeHtml(d.name)}" class="w-full h-full object-contain">`;
+                } else {
+                    body.innerHTML = `<iframe src="${escapeHtml(url)}" class="w-full h-full border-0" allow="autoplay; fullscreen"></iframe>`;
+                }
             } else {
-                body.innerHTML = `<div class="w-full h-full flex items-center justify-center bg-emerald-950/40 relative"><div class="cctv-scanline absolute inset-0"></div><span class="font-mono text-emerald-400 text-sm">LIVE SIM • ${escapeHtml(d.name)}</span></div>`;
+                body.innerHTML = `
+                    <div class="w-full h-full flex flex-col items-center justify-center text-slate-400 relative bg-slate-950">
+                        <div class="cctv-scanline absolute inset-0 pointer-events-none"></div>
+                        <div class="text-xs font-mono text-emerald-400 mb-2">● REC • SIMULATED FEED</div>
+                        <div class="text-sm font-medium">${escapeHtml(d.name)}</div>
+                        <div class="text-xs text-slate-500 mt-1">ยังไม่ได้ตั้งค่า Stream URL</div>
+                    </div>`;
             }
             document.getElementById('cam-modal').classList.replace('hidden', 'flex');
-            return true;
         }
+
         function closeCamModal() {
             document.getElementById('cam-modal-body').innerHTML = '';
             document.getElementById('cam-modal').classList.replace('flex', 'hidden');
@@ -540,330 +553,273 @@
         function openSettings() {
             document.getElementById('cfg-gemini').value = state.cfg.geminiKey || '';
             document.getElementById('cfg-model').value = state.cfg.model || DEFAULT_MODEL;
-            document.getElementById('cfg-vad').value = state.cfg.vadThreshold || 0.035;
+            document.getElementById('cfg-vad').value = state.cfg.vadThreshold ?? 0.035;
             document.getElementById('cfg-webhook').value = state.cfg.webhook || '';
             document.getElementById('settings-modal').classList.replace('hidden', 'flex');
         }
         function closeSettings() { document.getElementById('settings-modal').classList.replace('flex', 'hidden'); }
+
         function saveSettings() {
-            state.cfg.geminiKey = document.getElementById('cfg-gemini').value.trim();
-            state.cfg.model = document.getElementById('cfg-model').value || DEFAULT_MODEL;
-            state.cfg.vadThreshold = parseFloat(document.getElementById('cfg-vad').value) || 0.035;
-            state.cfg.webhook = document.getElementById('cfg-webhook').value.trim();
+            state.cfg = {
+                ...state.cfg,
+                geminiKey: document.getElementById('cfg-gemini').value.trim(),
+                model: document.getElementById('cfg-model').value || DEFAULT_MODEL,
+                vadThreshold: Math.min(0.2, Math.max(0.01, parseFloat(document.getElementById('cfg-vad').value) || 0.035)),
+                webhook: document.getElementById('cfg-webhook').value.trim()
+            };
             localStorage.setItem(CFG_KEY, JSON.stringify(state.cfg));
             document.getElementById('connection-text').textContent = state.cfg.webhook ? 'เชื่อมต่อ Webhook แล้ว' : 'ระบบจำลองพร้อมใช้งาน';
+            logCmd('settings', { model: state.cfg.model, vadThreshold: state.cfg.vadThreshold, hasWebhook: !!state.cfg.webhook });
             closeSettings();
         }
 
-        function toggleAI(open) { document.getElementById('ai-drawer').classList.toggle('translate-x-full', !open); }
+        function toggleLogs(open) {
+            const modal = document.getElementById('logs-modal');
+            modal.classList.toggle('hidden', !open);
+            modal.classList.toggle('flex', open);
+        }
+
+        function toggleAI(open) {
+            document.getElementById('ai-drawer').classList.toggle('translate-x-full', !open);
+        }
+
         function toggleTTS() {
             state.tts = !state.tts;
             document.getElementById('tts-btn').textContent = `เสียง: ${state.tts ? 'เปิด' : 'ปิด'}`;
+            if (!state.tts && 'speechSynthesis' in window) window.speechSynthesis.cancel();
         }
+
         function clearAI() {
             state.history = [];
             document.getElementById('ai-messages').innerHTML = '';
-            addAIMsg('assistant', 'ล้างประวัติแชทเรียบร้อยครับ', false);
-        }
-        function toggleLogs(open) {
-            document.getElementById('logs-modal').classList.toggle('hidden', !open);
-            document.getElementById('logs-modal').classList.toggle('flex', open);
-        }
-
-        function speakThai(text) {
-            if (!state.tts || !('speechSynthesis' in window)) return;
-            window.speechSynthesis.cancel();
-            const u = new SpeechSynthesisUtterance(text);
-            u.lang = 'th-TH';
-            state.speaking = true;
-            u.onend = u.onerror = () => {
-                setTimeout(() => { state.speaking = false; }, 350);
-            };
-            window.speechSynthesis.speak(u);
         }
 
         function addAIMsg(role, text, shouldSpeak = true) {
             const box = document.getElementById('ai-messages');
             const div = document.createElement('div');
-            div.className = role === 'user'
-                ? 'ml-auto max-w-[85%] bg-indigo-600 text-white rounded-2xl px-3.5 py-2 whitespace-pre-wrap'
-                : 'mr-auto max-w-[85%] bg-slate-100 dark:bg-slate-800 rounded-2xl px-3.5 py-2 whitespace-pre-wrap';
+            const isUser = role === 'user';
+            div.className = `p-3 rounded-2xl max-w-[90%] whitespace-pre-wrap ${
+                isUser ? 'bg-indigo-600 text-white ml-auto' : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 mr-auto'
+            }`;
             div.textContent = text;
             box.appendChild(div);
             box.scrollTop = box.scrollHeight;
-            if (role === 'assistant' && shouldSpeak) speakThai(text);
+            if (!isUser && shouldSpeak && state.tts) speak(text);
         }
 
-        function findDeviceByQuery(query = '') {
-            const q = String(query).toLowerCase().replace(/\s+/g, '').trim();
-            if (!q) return null;
-            return state.devices.find(d => {
-                const name = d.name.toLowerCase().replace(/\s+/g, '');
-                return name.includes(q) || q.includes(name) || d.type.toLowerCase() === q;
-            }) || null;
-        }
+        function loadVoices() {
+            if (!('speechSynthesis' in window)) return;
+            const all = window.speechSynthesis.getVoices();
+            if (!all.length) return;
 
-        function executeAICommands(actions = []) {
-            const results = [];
-            for (const act of actions) {
-                if (!act || !act.type) continue;
-                if (act.type === 'set_device') {
-                    const target = state.devices.find(d => d.id === act.id) || findDeviceByQuery(act.name || act.deviceType);
-                    if (target) {
-                        if (typeof act.on === 'boolean') target.on = act.on;
-                        if (typeof act.brightness === 'number') target.brightness = Math.max(0, Math.min(100, act.brightness));
-                        if (typeof act.temp === 'number') target.temp = Math.max(16, Math.min(30, act.temp));
-                        logCmd('ai_set_device', { id: target.id, name: target.name, on: target.on });
-                        saveDevices();
-                        results.push(`${target.name}: ${target.on ? 'เปิด' : 'ปิด'}`);
-                    }
-                } else if (act.type === 'set_all_by_type') {
-                    state.devices.filter(d => d.type === act.deviceType).forEach(d => { d.on = Boolean(act.on); });
-                    logCmd('ai_set_all_by_type', act);
-                    saveDevices();
-                    results.push(`${act.deviceType} ทั้งหมด: ${act.on ? 'เปิด' : 'ปิด'}`);
-                } else if (act.type === 'open_camera') {
-                    const target = state.devices.find(d => d.id === act.id) || findDeviceByQuery(act.name) || state.devices.find(d => d.type === 'camera');
-                    if (target && openCam(target.id)) {
-                        logCmd('ai_open_camera', { id: target.id });
-                        results.push(`เปิดกล้อง ${target.name}`);
-                    }
-                } else if (act.type === 'close_camera') {
-                    closeCamModal();
-                    results.push('ปิดหน้าต่างกล้อง');
-                } else if (act.type === 'scene') {
-                    runScene(act.scene);
-                    results.push(`โหมด ${act.scene}`);
-                } else if (act.type === 'room') {
-                    setRoom(act.room || 'all');
-                    results.push(`เปลี่ยนห้องเป็น ${act.room}`);
-                } else if (act.type === 'add_device' && act.name) {
-                    const dev = {
-                        id: 'd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
-                        room: act.room || 'living',
-                        name: String(act.name).trim(),
-                        type: act.deviceType || 'switch',
-                        on: true, brightness: 80, temp: 25,
-                        streamUrl: act.streamUrl || '',
-                        kw: act.deviceType === 'ac' ? 1.1 : 0.08
-                    };
-                    state.devices.push(dev);
-                    logCmd('ai_add_device', dev);
-                    saveDevices();
-                    results.push(`เพิ่ม ${dev.name}`);
-                }
-            }
-            return results;
-        }
+            availableVoices = [
+                ...all.filter(v => v.lang.toLowerCase().startsWith('th')),
+                ...all.filter(v => !v.lang.toLowerCase().startsWith('th'))
+            ];
 
-        function tryLocalQuickCommand(text) {
-            const t = text.toLowerCase().trim();
-            const isOff = /ปิด|ดับ/.test(t);
-            const isOn = /เปิด/.test(t);
+            const sel = document.getElementById('voice-select');
+            if (!sel) return;
+            sel.innerHTML = availableVoices
+                .map(v => `<option value="${escapeHtml(v.voiceURI)}">${escapeHtml(v.name)} (${v.lang})</option>`)
+                .join('');
 
-            if (isOff && /กล้อง|cctv/.test(t)) { closeCamModal(); return 'ปิดหน้าต่างกล้องให้แล้วครับ'; }
-            if ((isOn || /ดู/.test(t)) && /กล้อง|cctv/.test(t)) {
-                const cam = findDeviceByQuery(t.replace(/เปิด|ดู|กล้อง|cctv|สด|ให้หน่อย|ครับ|ค่ะ/gi, '')) || state.devices.find(d => d.type === 'camera');
-                if (cam) { openCam(cam.id); return `เปิดกล้อง ${cam.name} ให้แล้วครับ`; }
-            }
-            if (isOff && /ทั้งหมด|ทุกอย่าง|ทุกดวง|ทุกตัว/.test(t) && !/ไฟ|แอร์|ทีวี/.test(t)) {
-                state.devices.forEach(d => { d.on = false; }); saveDevices(); return 'ปิดอุปกรณ์ทั้งหมดให้แล้วครับ';
-            }
-            if (isOn && /ทั้งหมด|ทุกอย่าง|ทุกดวง|ทุกตัว/.test(t) && !/ไฟ|แอร์|ทีวี/.test(t)) {
-                state.devices.forEach(d => { d.on = true; }); saveDevices(); return 'เปิดอุปกรณ์ทั้งหมดให้แล้วครับ';
-            }
-            if (isOff && /ไฟ/.test(t)) { state.devices.filter(d => d.type === 'light').forEach(d => d.on = false); saveDevices(); return 'ปิดไฟให้แล้วครับ'; }
-            if (isOn && /ไฟ/.test(t)) { state.devices.filter(d => d.type === 'light').forEach(d => d.on = true); saveDevices(); return 'เปิดไฟให้แล้วครับ'; }
-            if (isOff && /แอร์/.test(t)) { state.devices.filter(d => d.type === 'ac').forEach(d => d.on = false); saveDevices(); return 'ปิดแอร์ให้แล้วครับ'; }
-            if (isOn && /แอร์/.test(t)) { state.devices.filter(d => d.type === 'ac').forEach(d => d.on = true); saveDevices(); return 'เปิดแอร์ให้แล้วครับ'; }
-            if (isOff && /ทีวี|tv/.test(t)) { state.devices.filter(d => d.type === 'tv').forEach(d => d.on = false); saveDevices(); return 'ปิดทีวีให้แล้วครับ'; }
-            if (isOn && /ทีวี|tv/.test(t)) { state.devices.filter(d => d.type === 'tv').forEach(d => d.on = true); saveDevices(); return 'เปิดทีวีให้แล้วครับ'; }
-            if (isOff || isOn) {
-                const target = findDeviceByQuery(t.replace(/เปิด|ปิด|ดับ|ให้หน่อย|ที|ครับ|ค่ะ|นะ/gi, '').trim());
-                if (target) { toggleDevice(target.id, isOn && !isOff); return `${target.on ? 'เปิด' : 'ปิด'} ${target.name} ให้แล้วครับ`; }
-            }
-            return null;
-        }
-
-        // ส่งข้อความเข้า Gemini
-        async function processUserText(text) {
-            const trimmed = text.trim();
-            if (!trimmed || state.busy) return;
-            state.busy = true;
-            addAIMsg('user', trimmed, false);
-
-            const quick = tryLocalQuickCommand(trimmed);
-            if (quick) {
-                addAIMsg('assistant', quick);
-                state.busy = false;
-                return;
-            }
-
-            const key = (state.cfg.geminiKey || '').trim();
-            const model = (state.cfg.model || DEFAULT_MODEL).trim();
-            if (!key) {
-                addAIMsg('assistant', 'ยังไม่ได้ใส่ Gemini API Key ครับ กดปุ่ม "ตั้งค่า" ด้านบนเพื่อกรอกคีย์ก่อน');
-                state.busy = false;
-                return;
-            }
-
-            const deviceList = state.devices.map(d => ({ id: d.id, name: d.name, room: d.room, type: d.type, on: d.on, temp: d.temp, brightness: d.brightness }));
-            state.history.push({ role: 'user', parts: [{ text: trimmed }] });
-
-            try {
-                const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        systemInstruction: {
-                            parts: [{
-                                text: `คุณคือ SmartHome AI ตอบกลับเป็น JSON เท่านั้น รูปแบบ {"reply":"ข้อความสั้นๆ","actions":[...]}.
-actions: set_device, set_all_by_type, open_camera, close_camera, scene, room, add_device
-อุปกรณ์: ${JSON.stringify(deviceList)}`
-                            }]
-                        },
-                        contents: state.history.slice(-10)
-                    })
-                });
-                const data = await res.json();
-                const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                let parsed = null;
-                try { parsed = JSON.parse(raw.replace(/```json|```/gi, '').trim()); } catch {}
-
-                if (parsed && typeof parsed === 'object') {
-                    const execRes = executeAICommands(parsed.actions || []);
-                    const reply = parsed.reply || (execRes.length ? `ดำเนินการแล้ว: ${execRes.join(', ')}` : 'เรียบร้อยครับ');
-                    state.history.push({ role: 'model', parts: [{ text: JSON.stringify(parsed) }] });
-                    addAIMsg('assistant', reply);
-                } else {
-                    addAIMsg('assistant', raw || 'ไม่ได้รับข้อความตอบกลับ');
-                }
-            } catch (err) {
-                state.history.pop();
-                addAIMsg('assistant', `เชื่อมต่อไม่สำเร็จ: ${err.message}`);
-            } finally {
-                state.busy = false;
+            const saved = state.cfg.voiceURI;
+            if (saved && availableVoices.some(v => v.voiceURI === saved)) {
+                sel.value = saved;
+            } else if (availableVoices.length) {
+                sel.value = availableVoices[0].voiceURI;
             }
         }
 
-        // ส่งเสียงที่อัดได้ให้ Gemini ถอดความและสั่งงานทันที
-        async function sendAudioToGemini(blob) {
-            const key = (state.cfg.geminiKey || '').trim();
-            const model = (state.cfg.model || DEFAULT_MODEL).trim();
-            if (!key) {
-                updateMicUI('กรุณาใส่ Gemini API Key ในตั้งค่า', true);
-                return;
+        function changeVoice(uri, testSpeak = true) {
+            state.cfg.voiceURI = uri;
+            localStorage.setItem(CFG_KEY, JSON.stringify(state.cfg));
+            if (testSpeak && state.tts) {
+                speak('สวัสดีครับ เปลี่ยนเป็นเสียงนี้เรียบร้อยแล้ว');
             }
+        }
 
-            state.busy = true;
-            updateMicUI('กำลังส่งเสียงให้ Gemini...', true);
-
-            try {
-                const base64 = await blobToBase64(blob);
-                const mimeType = blob.type || 'audio/webm';
-                const deviceList = state.devices.map(d => ({ id: d.id, name: d.name, room: d.room, type: d.type, on: d.on, temp: d.temp, brightness: d.brightness }));
-
-                const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        systemInstruction: {
-                            parts: [{
-                                text: `คุณคือ SmartHome AI ฟังไฟล์เสียงภาษาไทย/อังกฤษแล้วตอบกลับเป็น JSON เท่านั้น:
-{"transcript":"ข้อความที่ได้ยิน","reply":"คำตอบสั้นๆ","actions":[...]}
-ถ้าเป็นเสียงรบกวน ไม่มีคำพูด หรือฟังไม่ออก ให้ตอบ {"transcript":"","reply":"","actions":[]}
-actions ที่รองรับ:
-- {"type":"set_device","id":"...","name":"...","on":true/false,"brightness":0-100,"temp":16-30}
-- {"type":"set_all_by_type","deviceType":"light|ac|tv|camera|switch","on":true/false}
-- {"type":"open_camera","name":"..."}
-- {"type":"close_camera"}
-- {"type":"scene","scene":"home|away|sleep|movie"}
-- {"type":"room","room":"all|living|bedroom|kitchen|outdoor"}
-- {"type":"add_device","room":"living","name":"...","deviceType":"light|tv|camera|ac|switch","streamUrl":""}
-อุปกรณ์ปัจจุบัน: ${JSON.stringify(deviceList)}`
-                            }]
-                        },
-                        contents: [{
-                            role: 'user',
-                            parts: [
-                                { inline_data: { mime_type: mimeType, data: base64 } },
-                                { text: 'ถอดความและทำตามคำสั่งจากเสียงนี้' }
-                            ]
-                        }]
-                    })
-                });
-
-                const data = await res.json();
-                if (!res.ok) {
-                    logCmd('gemini_audio_err', { status: res.status, msg: data?.error?.message });
-                    updateMicUI(`Error ${res.status}`, true);
+        function cycleVoice() {
+            if (!availableVoices.length) {
+                loadVoices();
+                if (!availableVoices.length) {
+                    addAIMsg('assistant', 'เบราว์เซอร์นี้ยังไม่พบเสียงสำหรับอ่านออกเสียงครับ', false);
                     return;
                 }
+            }
+            const sel = document.getElementById('voice-select');
+            const thaiVoices = availableVoices.filter(v => v.lang.toLowerCase().startsWith('th'));
+            const pool = thaiVoices.length > 1 ? thaiVoices : availableVoices;
+            const curIdx = pool.findIndex(v => v.voiceURI === sel.value);
+            const next = pool[(curIdx + 1) % pool.length];
+            sel.value = next.voiceURI;
+            changeVoice(next.voiceURI, true);
+        }
 
-                const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                let parsed = null;
-                try { parsed = JSON.parse(raw.replace(/```json|```/gi, '').trim()); } catch {}
+        if ('speechSynthesis' in window) {
+            window.speechSynthesis.onvoiceschanged = loadVoices;
+            loadVoices();
+        }
 
-                if (parsed && parsed.transcript && parsed.transcript.trim()) {
-                    const heard = parsed.transcript.trim();
-                    logCmd('mic_heard', { heard });
-                    addAIMsg('user', `🎤 ${heard}`, false);
+        function speak(text) {
+            if (!('speechSynthesis' in window)) return;
+            window.speechSynthesis.cancel();
+            const cleanText = String(text).replace(/[*#`_~>]/g, '').replace(/\n+/g, ' ').trim();
+            if (!cleanText) return;
 
-                    // ลองรันคำสั่งเร็ว หรือ actions จาก Gemini
-                    if (parsed.actions && parsed.actions.length) {
-                        executeAICommands(parsed.actions);
-                        addAIMsg('assistant', parsed.reply || 'เรียบร้อยครับ');
-                    } else {
-                        const quick = tryLocalQuickCommand(heard);
-                        addAIMsg('assistant', quick || parsed.reply || 'รับทราบครับ');
-                    }
+            const u = new SpeechSynthesisUtterance(cleanText);
+            const chosen = availableVoices.find(v => v.voiceURI === state.cfg.voiceURI)
+                || availableVoices.find(v => v.lang.toLowerCase().startsWith('th'));
+            if (chosen) {
+                u.voice = chosen;
+                u.lang = chosen.lang;
+            } else {
+                u.lang = 'th-TH';
+            }
+            u.rate = 1.05;
+            state.speaking = true;
+            u.onend = u.onerror = () => { state.speaking = false; };
+            window.speechSynthesis.speak(u);
+        }
+
+        function buildSystemPrompt() {
+            const devSummary = state.devices.map(d =>
+                `${d.id}: ${d.name} (room=${d.room}, type=${d.type}, on=${d.on}${d.temp != null ? `, temp=${d.temp}` : ''}${d.brightness != null ? `, brightness=${d.brightness}` : ''})`
+            ).join('\n');
+            return `คุณคือผู้ช่วยอัจฉริยะส่วนตัวภาษาไทย ตอบได้ทุกเรื่องอย่างเป็นธรรมชาติ (ความรู้ทั่วไป คำนวณ แปลภาษา แนะนำวิธีทำอาหาร พูดคุยทั่วไป ฯลฯ) และควบคุมบ้านอัจฉริยะได้เมื่อผู้ใช้สั่ง
+
+รายการอุปกรณ์ปัจจุบันในบ้าน:
+${devSummary}
+
+กฎการตอบ:
+- ตอบกลับเป็น JSON เท่านั้น ห้ามใส่ markdown code block
+- โครงสร้าง:
+{"reply":"คำตอบภาษาไทยที่อ่านออกเสียงฟังง่าย","transcript":"ข้อความที่ผู้ใช้พูด (ถ้าเป็นเสียง)","actions":[]}
+- ใส่ actions เฉพาะเมื่อผู้ใช้สั่งควบคุมอุปกรณ์จริงเท่านั้น รูปแบบที่รองรับ:
+  - {"type":"toggle","id":"d1","on":true}
+  - {"type":"temp","id":"d2","temp":24}
+  - {"type":"brightness","id":"d1","brightness":50}
+  - {"type":"scene","scene":"home|away|sleep|movie"}
+  - {"type":"open_cam","id":"d4"}
+- ถ้าเป็นคำถามทั่วไป ให้ตอบใน reply ตามปกติและให้ actions เป็น []`;
+        }
+
+        function parseAndApplyAI(rawText, isVoice = false, userTextForHistory = '') {
+            const cleaned = rawText.replace(/^```json\s*|^```\s*|\s*```$/g, '').trim();
+            let parsed;
+            try {
+                parsed = JSON.parse(cleaned);
+            } catch {
+                addAIMsg('assistant', rawText.trim() || 'ขออภัยครับ ไม่สามารถตีความคำตอบได้');
+                return;
+            }
+            const userLabel = isVoice ? (parsed.transcript || '') : userTextForHistory;
+            if (isVoice && parsed.transcript) {
+                addAIMsg('user', `🎤 ${parsed.transcript}`, false);
+            }
+            if (Array.isArray(parsed.actions)) {
+                parsed.actions.forEach(a => {
+                    if (a.type === 'toggle' && a.id) toggleDevice(a.id, typeof a.on === 'boolean' ? a.on : null);
+                    else if (a.type === 'temp' && a.id && typeof a.temp === 'number') setProp(a.id, 'temp', Math.min(30, Math.max(16, a.temp)));
+                    else if (a.type === 'brightness' && a.id && typeof a.brightness === 'number') setProp(a.id, 'brightness', Math.min(100, Math.max(0, a.brightness)));
+                    else if (a.type === 'scene' && a.scene) runScene(a.scene);
+                    else if (a.type === 'open_cam' && a.id) openCam(a.id);
+                });
+            }
+            if (parsed.reply) {
+                addAIMsg('assistant', parsed.reply);
+                if (userLabel) {
+                    state.history.push({ role: 'user', parts: [{ text: userLabel }] });
+                    state.history.push({ role: 'model', parts: [{ text: JSON.stringify({ reply: parsed.reply, actions: parsed.actions || [] }) }] });
+                    state.history = state.history.slice(-16);
                 }
-            } catch (err) {
-                logCmd('audio_send_err', { error: err.message });
-            } finally {
-                state.busy = false;
-                if (state.autoMic) updateMicUI('พร้อมฟัง (พูดได้เลย)', true);
             }
         }
 
-        function blobToBase64(blob) {
-            return new Promise((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onloadend = () => resolve(reader.result.split(',')[1]);
-                reader.onerror = reject;
-                reader.readAsDataURL(blob);
-            });
+        async function callGemini(parts, isVoice = false) {
+            const key = state.cfg.geminiKey;
+            if (!key) {
+                addAIMsg('assistant', 'กรุณากรอก Gemini API Key ในหน้า "ตั้งค่า" ก่อนใช้งาน AI ครับ');
+                return;
+            }
+            const model = state.cfg.model || DEFAULT_MODEL;
+            const userText = !isVoice ? (parts.find(p => p.text)?.text || '') : '';
+            state.busy = true;
+            updateMicUI();
+            try {
+                const res = await fetch(
+                    `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
+                    {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            system_instruction: { parts: [{ text: buildSystemPrompt() }] },
+                            contents: [...state.history, { role: 'user', parts }],
+                            generationConfig: { responseMimeType: 'application/json' }
+                        })
+                    }
+                );
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
+                const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                parseAndApplyAI(text, isVoice, userText);
+            } catch (err) {
+                logCmd('ai_error', { message: err.message });
+                addAIMsg('assistant', `เกิดข้อผิดพลาดในการเชื่อมต่อ AI: ${err.message}`);
+            } finally {
+                state.busy = false;
+                updateMicUI();
+            }
         }
 
-        function sendAI(e) {
+        async function sendAI(e) {
             e.preventDefault();
             const inp = document.getElementById('ai-input');
             const text = inp.value.trim();
-            if (!text) return;
+            if (!text || state.busy) return;
             inp.value = '';
-            processUserText(text);
+            addAIMsg('user', text, false);
+            await callGemini([{ text }], false);
         }
 
-        function updateMicUI(text, active) {
-            document.getElementById('mic-status-text').textContent = text;
-            document.getElementById('always-mic-btn').textContent = `ไมค์ AI: ${active ? 'เปิด' : 'ปิด'}`;
-            document.getElementById('hdr-mic-label').textContent = `ไมค์ AI: ${active ? 'เปิด' : 'ปิด'}`;
-            document.getElementById('hdr-mic-btn').className = active
-                ? 'px-3 py-2 rounded-xl bg-emerald-600 text-white text-sm font-medium flex items-center gap-1.5'
-                : 'px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-medium flex items-center gap-1.5';
+        function updateMicUI() {
+            const hdrLabel = document.getElementById('hdr-mic-label');
+            const drawerBtn = document.getElementById('always-mic-btn');
+            const status = document.getElementById('mic-status-text');
+            const hdrBtn = document.getElementById('hdr-mic-btn');
+
+            if (!state.autoMic) {
+                hdrLabel.textContent = 'ไมค์ AI: ปิด';
+                drawerBtn.textContent = 'ไมค์ AI: ปิด';
+                status.textContent = 'ไมค์ปิดอยู่';
+                hdrBtn.classList.remove('bg-emerald-600', 'text-white');
+                hdrBtn.classList.add('bg-slate-100', 'dark:bg-slate-800');
+            } else if (state.busy) {
+                hdrLabel.textContent = 'กำลังคิด...';
+                drawerBtn.textContent = 'กำลังคิด...';
+                status.textContent = 'กำลังส่งเสียงให้ Gemini...';
+            } else if (isRecordingUtterance) {
+                hdrLabel.textContent = 'กำลังฟัง...';
+                drawerBtn.textContent = 'กำลังฟัง...';
+                status.textContent = 'ตรวจพบเสียงพูด กำลังบันทึก...';
+            } else {
+                hdrLabel.textContent = 'ไมค์ AI: เปิด';
+                drawerBtn.textContent = 'ไมค์ AI: เปิด';
+                status.textContent = 'รอฟังคำสั่งเสียง...';
+                hdrBtn.classList.remove('bg-slate-100', 'dark:bg-slate-800');
+                hdrBtn.classList.add('bg-emerald-600', 'text-white');
+            }
         }
 
-        function toggleAutoMic() {
+        async function toggleAutoMic() {
             if (state.autoMic) stopAutoMic();
-            else startAutoMic();
+            else await startAutoMic();
         }
 
         async function startAutoMic() {
             if (state.autoMic) return;
             try {
-                mediaStream = await navigator.mediaDevices.getUserMedia({
-                    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-                });
+                mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
                 audioCtx = new (window.AudioContext || window.webkitAudioContext)();
                 const source = audioCtx.createMediaStreamSource(mediaStream);
                 analyser = audioCtx.createAnalyser();
@@ -871,115 +827,113 @@ actions ที่รองรับ:
                 source.connect(analyser);
 
                 state.autoMic = true;
-                updateMicUI('พร้อมฟัง (พูดได้เลย)', true);
-                logCmd('mic_started', { mode: 'VAD + Gemini' });
+                logCmd('mic_start', { ok: true });
+                updateMicUI();
                 monitorVAD();
             } catch (err) {
-                logCmd('mic_error', { error: err.name || err.message });
-                updateMicUI('ไม่สามารถเปิดไมค์ได้', false);
-                addAIMsg('assistant', 'เบราว์เซอร์ไม่ได้รับสิทธิ์ไมโครโฟน กรุณากดอนุญาตสิทธิ์ไมค์ที่ไอคอนรูปกุญแจบนแถบ URL ครับ', false);
+                logCmd('mic_error', { message: err.message });
+                document.getElementById('mic-status-text').textContent = `เปิดไมค์ไม่สำเร็จ: ${err.message}`;
             }
         }
 
         function stopAutoMic() {
             state.autoMic = false;
-            cancelAnimationFrame(vadRAF);
-            if (mediaRecorder && mediaRecorder.state === 'recording') {
-                try { mediaRecorder.stop(); } catch {}
-            }
+            isRecordingUtterance = false;
+            if (vadRAF) cancelAnimationFrame(vadRAF);
+            vadRAF = null;
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+            mediaRecorder = null;
             if (mediaStream) {
                 mediaStream.getTracks().forEach(t => t.stop());
                 mediaStream = null;
             }
             if (audioCtx) {
-                try { audioCtx.close(); } catch {}
+                audioCtx.close().catch(() => {});
                 audioCtx = null;
             }
-            isRecordingUtterance = false;
             document.getElementById('vad-meter').style.width = '0%';
-            updateMicUI('ไมค์ปิดอยู่', false);
+            logCmd('mic_stop', { ok: true });
+            updateMicUI();
         }
 
         function monitorVAD() {
             if (!state.autoMic || !analyser) return;
-            const data = new Uint8Array(analyser.fftSize);
-            analyser.getByteTimeDomainData(data);
-
-            // คำนวณความดัง (RMS)
+            const buf = new Uint8Array(analyser.fftSize);
+            analyser.getByteTimeDomainData(buf);
             let sum = 0;
-            for (let i = 0; i < data.length; i++) {
-                const v = (data[i] - 128) / 128;
+            for (let i = 0; i < buf.length; i++) {
+                const v = (buf[i] - 128) / 128;
                 sum += v * v;
             }
-            const rms = Math.sqrt(sum / data.length);
-            const meter = document.getElementById('vad-meter');
-            if (meter) meter.style.width = `${Math.min(100, Math.round(rms * 500))}%`;
+            const rms = Math.sqrt(sum / buf.length);
+            document.getElementById('vad-meter').style.width = `${Math.min(100, Math.round(rms * 600))}%`;
 
-            const threshold = state.cfg.vadThreshold || 0.035;
+            const threshold = state.cfg.vadThreshold ?? 0.035;
             const now = Date.now();
 
-            // ข้ามการอัดตอน AI กำลังพูดตอบกลับหรือกำลังประมวลผล
-            if (!state.speaking && !state.busy) {
-                if (rms > threshold) {
+            if (!state.busy && !state.speaking) {
+                if (rms >= threshold) {
                     lastVoiceTime = now;
-                    if (!isRecordingUtterance) {
-                        startUtteranceRecording();
-                    }
-                } else if (isRecordingUtterance && now - lastVoiceTime > 1300) {
-                    stopUtteranceRecording();
-                }
-
-                // ตัดสูงสุดไม่เกิน 8 วินาทีต่อประโยค
-                if (isRecordingUtterance && now - recordStartTime > 8000) {
-                    stopUtteranceRecording();
+                    if (!isRecordingUtterance) startUtterance();
+                } else if (isRecordingUtterance && now - lastVoiceTime > 1200) {
+                    finishUtterance();
                 }
             }
-
             vadRAF = requestAnimationFrame(monitorVAD);
         }
 
-        function startUtteranceRecording() {
+        function startUtterance() {
             if (!mediaStream) return;
             audioChunks = [];
-            const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '';
-            mediaRecorder = mime ? new MediaRecorder(mediaStream, { mimeType: mime }) : new MediaRecorder(mediaStream);
-
-            mediaRecorder.ondataavailable = (e) => {
-                if (e.data && e.data.size > 0) audioChunks.push(e.data);
-            };
+            recordStartTime = Date.now();
+            isRecordingUtterance = true;
+            const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
+            mediaRecorder = new MediaRecorder(mediaStream, { mimeType: mime });
+            mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
             mediaRecorder.onstop = () => {
                 const duration = Date.now() - recordStartTime;
-                const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
-                if (duration > 450 && blob.size > 1500 && state.autoMic) {
-                    sendAudioToGemini(blob);
-                }
+                if (duration < 400 || !audioChunks.length || !state.autoMic) return;
+                const blob = new Blob(audioChunks, { type: mime });
+                sendAudioToGemini(blob, mime.split(';')[0]);
             };
-
-            isRecordingUtterance = true;
-            recordStartTime = Date.now();
             mediaRecorder.start();
-            updateMicUI('กำลังฟังคำสั่ง...', true);
+            updateMicUI();
         }
 
-        function stopUtteranceRecording() {
+        function finishUtterance() {
             isRecordingUtterance = false;
-            if (mediaRecorder && mediaRecorder.state === 'recording') {
-                mediaRecorder.stop();
-            }
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+            updateMicUI();
         }
 
-        function escapeHtml(s) {
-            return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+        function sendAudioToGemini(blob, mimeType) {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+                const base64 = reader.result.split(',')[1];
+                callGemini([
+                    { text: 'ฟังคำพูดหรือคำสั่งภาษาไทยนี้ แล้วตอบกลับเป็น JSON ตามรูปแบบที่กำหนด พร้อมใส่ transcript' },
+                    { inline_data: { mime_type: mimeType, data: base64 } }
+                ], true);
+            };
+            reader.readAsDataURL(blob);
         }
 
-        setInterval(() => {
+        function escapeHtml(str) {
+            return String(str).replace(/[&<>"']/g, m => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[m]));
+        }
+
+        function updateClock() {
             const now = new Date();
-            const t = document.getElementById('clock-time');
-            const d = document.getElementById('clock-date');
-            if (t) t.textContent = now.toLocaleTimeString('th-TH');
-            if (d) d.textContent = now.toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'short' });
-        }, 1000);
+            document.getElementById('clock-time').textContent = now.toLocaleTimeString('th-TH');
+            document.getElementById('clock-date').textContent = now.toLocaleDateString('th-TH', {
+                weekday: 'short', day: 'numeric', month: 'short', year: 'numeric'
+            });
+        }
 
+        updateClock();
+        setInterval(updateClock, 1000);
         if (isAuthed()) bootApp(false);
         else lucide.createIcons();
     </script>
